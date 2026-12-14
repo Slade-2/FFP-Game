@@ -53,7 +53,6 @@ export interface GameOver {
 }
 
 export interface LeaderboardPlayer {
-  token: string;
   nickname: string;
   score: number;
 }
@@ -83,3 +82,34 @@ export interface MatchHistory {
   scoreChanges: number[];
   players: MatchHistoryPlayer[];
 }
+
+export interface Turn {
+  seat: number;
+  table: TablePlay | null;
+  tableActions: (TableAction | null)[];
+  cardCounts: number[];
+  isLead: boolean;
+  mustIncludeDiamondFour: boolean;
+  rankings?: number[];
+}
+
+export interface Team {
+  callerSeat: number;
+  teammateSeat: number;
+  selfCall: boolean;
+}
+
+export interface GameState {
+  hand: Card[];
+  turn: Turn | null;
+  canRespond: boolean | null;
+  calling: boolean;
+  call: (Card & { callerSeat: number }) | null;
+  team: Team | null;
+  deadline: number | null;
+  rankings: number[];
+  result: GameOver | null;
+  rematch: RematchState | null;
+}
+
+export type Panel = 'leaderboard' | 'records' | 'rules' | 'leave';

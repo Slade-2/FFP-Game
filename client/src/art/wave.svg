@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="36" viewBox="0 0 72 36">
+<defs>
+  <path id="a" fill="none" stroke="#e2ce89" stroke-opacity=".085" d="M0 36a36 36 0 0172 0M6 36a30 30 0 0160 0M12 36a24 24 0 0148 0M18 36a18 18 0 0136 0M24 36a12 12 0 0124 0M30 36a6 6 0 0112 0"/>
+</defs><use href="#a" y="-36"/><use href="#a" x="-36" y="-18"/><use href="#a" x="36" y="-18"/><use href="#a"/>
+</svg>

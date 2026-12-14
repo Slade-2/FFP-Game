@@ -1,11 +1,12 @@
 import { io } from 'socket.io-client';
 
-const entry = window.location.pathname.replace(/\/+$/, '').endsWith('/test')
+export const entry = window.location.pathname.replace(/\/+$/, '').endsWith('/test')
   ? 'test'
   : 'normal';
 
 export const socket = io({
-  autoConnect: true,
+  autoConnect: false,
+  tryAllTransports: true,
   query: { entry },
   transports: ['websocket', 'polling'],
   reconnection: true,

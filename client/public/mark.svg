@@ -1,0 +1,11 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs><path id="petal" d="M32 29C27 23 20 19 20 12A7 7 0 0 1 32 7A7 7 0 0 1 44 12C44 19 37 23 32 29Z"/></defs>
+  <g fill="#f3ca79">
+    <use href="#petal"/>
+    <use href="#petal" transform="rotate(90 32 32)"/>
+    <use href="#petal" transform="rotate(180 32 32)"/>
+    <use href="#petal" transform="rotate(270 32 32)"/>
+  </g>
+  <path d="M32 19Q35 29 45 32Q35 35 32 45Q29 35 19 32Q29 29 32 19" fill="#09382f"/>
+  <path d="M32 26L37 32 32 38 27 32Z" fill="#fb7252"/>
+</svg>
