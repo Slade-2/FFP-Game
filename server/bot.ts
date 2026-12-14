@@ -38,9 +38,9 @@ function sortCards(cards: Card[]): Card[] {
   return [...cards].sort((a, b) => a.r - b.r || a.s - b.s);
 }
 
-function groupByRank(cards: Card[]): Map<number, Card[]> {
+function groupByRank(sortedHand: Card[]): Map<number, Card[]> {
   const groups = new Map<number, Card[]>();
-  for (const card of sortCards(cards)) {
+  for (const card of sortedHand) {
     const group = groups.get(card.r);
     if (group) {
       group.push(card);
@@ -51,33 +51,34 @@ function groupByRank(cards: Card[]): Map<number, Card[]> {
   return groups;
 }
 
-function pushUnique(candidates: Card[][], cards: Card[]): void {
-  const key = cards.map((card) => `${card.r}:${card.s}`).sort().join(',');
-  if (candidates.some((item) => item.map((card) => `${card.r}:${card.s}`).sort().join(',') === key)) {
-    return;
-  }
-  candidates.push(copyCards(cards));
-}
-
-function enumerateLeadCandidates(hand: Card[]): Card[][] {
+function enumerateLeadCandidates(sortedHand: Card[]): Card[][] {
   const candidates: Card[][] = [];
-  const byRank = groupByRank(hand);
-  const ranks = [...byRank.keys()].sort((a, b) => a - b);
+  const seen = new Set<number>();
+  function pushUnique(cards: Card[]): void {
+    // 52 位牌集合可由 JS 安全整数精确表示，保留候选的原始出牌顺序。
+    let key = 0;
+    for (const card of cards) key += 2 ** (4 * card.r + card.s);
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(copyCards(cards));
+  }
+  const byRank = groupByRank(sortedHand);
+  const ranks = [...byRank.keys()];
 
-  for (const card of sortCards(hand)) {
-    pushUnique(candidates, [card]);
+  for (const card of sortedHand) {
+    candidates.push([{ ...card }]);
   }
 
   for (const rank of ranks) {
     const group = byRank.get(rank) as Card[];
     if (group.length >= 2) {
-      pushUnique(candidates, group.slice(0, 2));
+      candidates.push(copyCards(group.slice(0, 2)));
     }
     if (group.length >= 3) {
-      pushUnique(candidates, group.slice(0, 3));
+      candidates.push(copyCards(group.slice(0, 3)));
     }
     if (group.length >= 4) {
-      pushUnique(candidates, group.slice(0, 4));
+      candidates.push(copyCards(group.slice(0, 4)));
     }
   }
 
@@ -92,17 +93,17 @@ function enumerateLeadCandidates(hand: Card[]): Card[][] {
       sequence.push(card);
     }
     if (sequence.length === 5) {
-      pushUnique(candidates, sequence);
+      pushUnique(sequence);
     }
   }
 
   for (const suit of SUIT_SEATS) {
-    const suited = sortCards(hand.filter((card) => card.s === suit));
+    const suited = sortedHand.filter((card) => card.s === suit);
     if (suited.length < 5) {
       continue;
     }
-    pushUnique(candidates, suited.slice(0, 5));
-    pushUnique(candidates, suited.slice(suited.length - 5));
+    pushUnique(suited.slice(0, 5));
+    pushUnique(suited.slice(suited.length - 5));
   }
 
   for (const suit of SUIT_SEATS) {
@@ -117,7 +118,7 @@ function enumerateLeadCandidates(hand: Card[]): Card[][] {
         sequence.push(card);
       }
       if (sequence.length === 5) {
-        pushUnique(candidates, sequence);
+        pushUnique(sequence);
       }
     }
   }
@@ -128,7 +129,7 @@ function enumerateLeadCandidates(hand: Card[]): Card[][] {
       (rank) => rank !== tripleRank && (byRank.get(rank) as Card[]).length >= 2,
     );
     if (pairRank !== undefined) {
-      pushUnique(candidates, [
+      pushUnique([
         ...(byRank.get(tripleRank) as Card[]).slice(0, 3),
         ...(byRank.get(pairRank) as Card[]).slice(0, 2),
       ]);
@@ -137,9 +138,9 @@ function enumerateLeadCandidates(hand: Card[]): Card[][] {
 
   const quadRank = ranks.find((rank) => (byRank.get(rank) as Card[]).length >= 4);
   if (quadRank !== undefined) {
-    const kicker = sortCards(hand).find((card) => card.r !== quadRank);
+    const kicker = sortedHand.find((card) => card.r !== quadRank);
     if (kicker) {
-      pushUnique(candidates, [...(byRank.get(quadRank) as Card[]).slice(0, 4), kicker]);
+      pushUnique([...(byRank.get(quadRank) as Card[]).slice(0, 4), kicker]);
     }
   }
 
@@ -306,7 +307,7 @@ export class BotBrain {
       return null;
     }
 
-    const candidates = enumerateLeadCandidates(hand);
+    const candidates = enumerateLeadCandidates(sortedHand);
     const diamondFour = sortedHand.find((card) => card.r === 0 && card.s === 0);
 
     if (this.playCount === 0 && diamondFour) {
@@ -371,19 +372,22 @@ export class BotBrain {
       return pickLowestStrength(winners);
     }
 
-    return [...winners].sort((left, right) => {
-      const costDiff = this.responseCost(left, hand, tablePlay)
-        - this.responseCost(right, hand, tablePlay);
-      if (costDiff !== 0) {
-        return costDiff;
+    if (winners.length === 1) return winners[0];
+    let best = winners[0];
+    let lowestCost = this.responseCost(best, hand, tablePlay);
+    for (let i = 1; i < winners.length; i++) {
+      const cost = this.responseCost(winners[i], hand, tablePlay);
+      if (cost < lowestCost || (cost === lowestCost && comparePlayStrength(winners[i], best) < 0)) {
+        best = winners[i];
+        lowestCost = cost;
       }
-      return comparePlayStrength(left, right);
-    })[0];
+    }
+    return best;
   }
 
   private countCombos(hand: Card[]): number {
     let combos = 0;
-    for (const cards of enumerateLeadCandidates(hand)) {
+    for (const cards of enumerateLeadCandidates(sortCards(hand))) {
       const play = detect(cards);
       if (!play) {
         continue;

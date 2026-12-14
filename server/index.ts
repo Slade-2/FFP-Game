@@ -48,10 +48,7 @@ export function createAppServer(options: AppServerOptions = {}) {
   const app = express();
   const httpServer = createHttpServer(app);
   const io = new Server(httpServer, {
-    cors: {
-      origin: true,
-      credentials: true,
-    },
+    maxHttpBufferSize: 16 * 1024,
   });
   const database = new GameDatabase(options.dbPath ?? process.env.DB_PATH);
   const rooms = new RoomManager(io, database, {
@@ -66,6 +63,18 @@ export function createAppServer(options: AppServerOptions = {}) {
       ?? Number(process.env.REMATCH_TIMEOUT_MS ?? 30_000),
   });
 
+  app.disable('x-powered-by');
+  app.use((_request, response, next) => {
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Content-Security-Policy', [
+      "default-src 'self'", "connect-src 'self' ws: wss:", "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data:", "font-src 'self' data:", "object-src 'none'", "frame-ancestors 'none'",
+      "base-uri 'none'",
+    ].join('; '));
+    next();
+  });
+
   app.get('/api/health', (_request, response) => {
     response.json({ ok: true });
   });
@@ -75,7 +84,11 @@ export function createAppServer(options: AppServerOptions = {}) {
   });
 
   app.get('/api/matches', (request, response) => {
-    const token = typeof request.query.token === 'string' ? request.query.token : '';
+    response.setHeader('Cache-Control', 'no-store');
+    const header = request.get('authorization');
+    const token = header?.startsWith('Bearer ')
+      ? header.slice(7)
+      : typeof request.query.token === 'string' ? request.query.token : '';
     response.json({
       ok: Boolean(token),
       matches: token ? database.listMatches(token) : [],
@@ -83,6 +96,9 @@ export function createAppServer(options: AppServerOptions = {}) {
   });
 
   const clientDist = path.resolve(__dirname, '../client');
+  app.use('/assets', express.static(path.join(clientDist, 'assets'), {
+    maxAge: '1y', immutable: true, fallthrough: false,
+  }));
   app.use(express.static(clientDist));
   app.get(/.*/, (_request, response) => {
     response.sendFile(path.join(clientDist, 'index.html'));
@@ -132,7 +148,11 @@ export function createAppServer(options: AppServerOptions = {}) {
 
     socket.on('game:play', (payload: GamePlayPayload = {}, ack?: Ack) => {
       handleAction(ack, () => {
-        rooms.play(socket, payload.cards ?? []);
+        if (!Array.isArray(payload.cards) || payload.cards.length > 5
+          || payload.cards.some(card => !Number.isInteger(card?.r) || !Number.isInteger(card?.s))) {
+          throw new Error('牌面数据无效');
+        }
+        rooms.play(socket, payload.cards.map(({ r, s }) => ({ r, s })));
         return { ok: true };
       });
     });
@@ -184,6 +204,7 @@ export function createAppServer(options: AppServerOptions = {}) {
 }
 
 function handleAction(ack: Ack | undefined, action: () => Record<string, unknown>): void {
+  if (ack !== undefined && typeof ack !== 'function') return;
   try {
     const response = action();
     ack?.(response);

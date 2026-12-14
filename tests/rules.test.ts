@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { beats, detect, findSmallestWinningPlay, type Card } from '../server/rules';
+import { beats, comparePlayStrength, detect, findAllWinningPlays, findSmallestWinningPlay, type Card } from '../server/rules';
 
 const card = (r: number, s: number): Card => ({ r, s });
 
@@ -117,5 +117,43 @@ describe('牌型大小比较', () => {
       [card(0, 0), card(0, 1), card(0, 2), card(0, 3), card(12, 0)],
       [card(1, 0), card(1, 1), card(1, 2), card(1, 3), card(0, 0)],
     )).toBe(true);
+  });
+});
+
+describe('按结构搜索与逐张枚举等价', () => {
+  const deck = Array.from({ length: 52 }, (_, id) => card(id >> 2, id % 4));
+  const tables = [
+    [8], [12, 13], [16, 17, 18], [0, 1, 2, 3], [0, 8, 16, 24, 32],
+    [0, 5, 10, 15, 16], [0, 1, 2, 4, 5], [0, 1, 2, 3, 8], [0, 4, 8, 12, 16],
+  ];
+
+  it('九种桌牌的所有候选都按原顺序返回，等强牌的取舍不变', () => {
+    // 连续同花、多个三张和四张、同点对子拆牌、两种花色组成的顺子。
+    for (const ids of [
+      [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48],
+      [4, 5, 6, 7, 12, 13, 14, 15, 36, 37, 38, 48, 49],
+      [0, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24, 25],
+    ]) {
+      const hand = ids.map(id => deck[id]);
+      const reversed = [...hand].reverse();
+      for (const tableIds of tables) {
+        const table = tableIds.map(id => deck[id]);
+        const expected: Card[][] = [];
+        for (let mask = 1; mask < 1 << hand.length; mask++) {
+          const cards = hand.filter((_, index) => mask & (1 << index));
+          if (cards.length === table.length && beats(table, cards)) expected.push(cards);
+        }
+        expected.sort((a, b) => {
+          for (let i = 0; i < a.length; i++) {
+            const diff = a[i].r - b[i].r || a[i].s - b[i].s;
+            if (diff) return diff;
+          }
+          return 0;
+        });
+        expect(findAllWinningPlays(reversed, table)).toEqual(expected);
+        expect(findSmallestWinningPlay(reversed, table)).toEqual(expected.sort(comparePlayStrength)[0] ?? null);
+      }
+      expect(reversed).toEqual([...hand].reverse());
+    }
   });
 });

@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -107,4 +108,27 @@ describe('M5 SQLite 持久化', () => {
     });
     db.close();
   });
+});
+
+it('旧库首次打开即回填成员索引，忽略无效 JSON，重复打开不重复计分', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'ffp-legacy-'));
+  tempDirectories.push(directory);
+  const file = path.join(directory, 'legacy.db');
+  const legacy = new Database(file);
+  legacy.exec(`
+    CREATE TABLE matches (
+      id INTEGER PRIMARY KEY, room_id TEXT, mode TEXT, rankings_json TEXT,
+      score_changes_json TEXT, players_json TEXT, created_at TEXT
+    );
+    INSERT INTO matches VALUES (1, '1234', 'dahua', '[0]', '[4]',
+      '[{"seat":0,"token":"old","nickname":"老玩家"}]', '2026-11-01');
+    INSERT INTO matches VALUES (2, '1235', 'dahua', '[0]', '[4]', 'invalid', '2026-11-02');
+  `);
+  legacy.close();
+  for (let index = 0; index < 2; index++) {
+    const db = new GameDatabase(file);
+    expect(db.listMatches('old')).toMatchObject([{ roomId: '1234', scoreChange: 4 }]);
+    expect(db.listMatches('ol')).toEqual([]);
+    db.close();
+  }
 });

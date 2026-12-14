@@ -14,6 +14,7 @@ interface RoomMember {
   socketId: string;
   ready: boolean;
   connected: boolean;
+  disconnectedAt?: number;
   score: number;
   isBot: boolean;
 }
@@ -48,7 +49,7 @@ export class Room {
   private readonly database: GameDatabase;
   private readonly options: RoomOptions;
   private readonly members = new Map<number, RoomMember>();
-  private readonly botBrains: Map<number, BotBrain>;
+  private readonly botBrains = new Map<number, BotBrain>();
   private game: GameEngine | null = null;
   private actionTimer: NodeJS.Timeout | null = null;
   private actionDeadline: Record<string, unknown> | null = null;
@@ -73,7 +74,6 @@ export class Room {
     mode: GameMode,
     kind: RoomKind,
     options: RoomOptions,
-    botBrains: Map<number, BotBrain>,
   ) {
     this.io = io;
     this.database = database;
@@ -81,15 +81,29 @@ export class Room {
     this.mode = mode;
     this.kind = kind;
     this.options = options;
-    this.botBrains = botBrains;
   }
 
   addMember(socket: Socket, nickname: string, playerToken?: string): JoinRoomResult {
+    if (typeof nickname !== 'string') throw new Error('昵称无效');
+    nickname = nickname.trim().slice(0, 12);
+    if (playerToken !== undefined && (typeof playerToken !== 'string'
+      || !/^[a-zA-Z0-9_-]{1,128}$/.test(playerToken))) {
+      throw new Error('玩家凭证无效');
+    }
     const reconnecting = playerToken
       ? [...this.members.values()].find((member) => member.token === playerToken)
       : undefined;
 
     if (reconnecting) {
+      if (reconnecting.socketId && reconnecting.socketId !== socket.id) {
+        const old = this.io.sockets.sockets.get(reconnecting.socketId);
+        if (old) {
+          old.leave(this.id);
+          delete old.data.roomId;
+          old.emit('room:replaced');
+        }
+      }
+      reconnecting.disconnectedAt = undefined;
       reconnecting.nickname = nickname || reconnecting.nickname;
       reconnecting.socketId = socket.id;
       reconnecting.connected = true;
@@ -121,7 +135,7 @@ export class Room {
     const token = playerToken ?? randomUUID();
     const stored = this.database.getOrCreatePlayer(
       token,
-      nickname.trim().slice(0, 12) || `玩家${seat + 1}`,
+      nickname || `玩家${seat + 1}`,
     );
 
     this.members.set(seat, {
@@ -174,6 +188,7 @@ export class Room {
 
   joinSocket(socket: Socket, seat: number): void {
     socket.join(this.id);
+    socket.data.roomId = this.id;
     const member = this.memberAt(seat);
     member.socketId = socket.id;
     member.connected = true;
@@ -187,13 +202,13 @@ export class Room {
         socket.emit('game:call-request', {});
       }
       if (this.game.phase === 'playing' && this.lastTurn) {
-        socket.emit('game:turn', this.lastTurn);
-        if (this.lastTurnControl) {
+        socket.emit('game:turn', { ...this.lastTurn, rankings: this.game.getRankings() });
+        if (this.lastTurnControl?.seat === seat) {
           socket.emit('game:turn-control', { ...this.lastTurnControl, replay: true });
         }
       }
-      if (this.actionDeadline) {
-        socket.emit('game:deadline', this.actionDeadline);
+      if (this.actionDeadline?.seat === seat) {
+        socket.emit('game:deadline', { ...this.actionDeadline, serverNow: Date.now() });
       }
       if (this.game.phase === 'over' && this.lastGameOver) {
         socket.emit('game:over', this.lastGameOver);
@@ -207,6 +222,8 @@ export class Room {
 
   setReady(seat: number, ready?: boolean): void {
     const member = this.memberAt(seat);
+    if (this.game) throw new Error('对局已开始');
+    if (ready !== undefined && typeof ready !== 'boolean') throw new Error('准备状态无效');
     member.ready = ready ?? !member.ready;
     this.broadcastState();
     this.maybeStartGame();
@@ -233,6 +250,7 @@ export class Room {
       throw new Error('房间人数不足，无法再来一局');
     }
 
+    if (vote !== undefined && typeof vote !== 'boolean') throw new Error('投票状态无效');
     const shouldVote = vote ?? !this.rematchVotes.has(seat);
     if (shouldVote) {
       this.rematchVotes.add(seat);
@@ -260,6 +278,8 @@ export class Room {
     const gamePhase = this.game?.phase;
     if (gamePhase === 'calling' || gamePhase === 'playing') {
       member.connected = false;
+      member.socketId = '';
+      member.disconnectedAt = Date.now();
       this.broadcastState();
       return;
     }
@@ -277,10 +297,34 @@ export class Room {
       return;
     }
     member.connected = false;
+    member.disconnectedAt = Date.now();
+    member.socketId = '';
     if (this.game?.phase === 'over' && !member.isBot) {
       this.cancelRematch(`${member.nickname} 离开了房间，再来一局取消`);
     }
     this.broadcastState();
+  }
+
+  // 对局中保留座位和托管。等待和结算阶段给掉线玩家留出重连时间。
+  releaseIdleSeats(cutoff: number): boolean {
+    if (this.game && this.game.phase !== 'over') return false;
+    let changed = false;
+    let hasHuman = false;
+    for (const member of this.members.values()) {
+      if (member.isBot) continue;
+      if (member.disconnectedAt !== undefined && member.disconnectedAt <= cutoff) {
+        this.members.delete(member.seat);
+        changed = true;
+      } else {
+        hasHuman = true;
+      }
+    }
+    if (changed && hasHuman) this.broadcastState();
+    return !hasHuman;
+  }
+
+  ownsSeat(socketId: string, token?: string): boolean {
+    return [...this.members.values()].some(member => member.socketId === socketId && member.token === token);
   }
 
   getMemberSeat(socketId: string): number | undefined {
@@ -320,7 +364,6 @@ export class Room {
         this.handleGameEvent(event, payload, seat);
       },
     });
-    this.broadcastState();
     this.game.start();
     this.broadcastState();
   }
@@ -353,6 +396,7 @@ export class Room {
       }
     } else if (event === 'game:turn') {
       this.clearActionTimer();
+      this.lastTurnControl = null;
       this.lastTurn = payload;
       const turnSeat = payload.seat as number;
       this.io.to(this.id).emit(event, payload);
@@ -362,9 +406,7 @@ export class Room {
         const canRespond = this.requireGame().canRespond(turnSeat);
         this.lastTurnControl = { seat: turnSeat, canRespond };
         const target = this.memberAt(turnSeat);
-        if (!target.isBot) {
-          this.io.to(target.socketId).emit('game:turn-control', this.lastTurnControl);
-        }
+        if (target.connected) this.io.to(target.socketId).emit('game:turn-control', this.lastTurnControl);
         this.schedulePlayTimeout(turnSeat, canRespond);
       }
       return;
@@ -390,6 +432,11 @@ export class Room {
       return;
     } else if (event === 'game:play') {
       this.io.to(this.id).emit(event, payload);
+      // 重连仅重放已经公开打出的叫牌，不能提前发送持有者。
+      const called = this.lastCallResult;
+      if (called && (payload.cards as Card[]).some(card => card.r === called.r && card.s === called.s)) {
+        called.playedSeat = payload.seat;
+      }
       const wasLead = !this.tableActive;
       this.tableActive = true;
       const cardCounts = this.requireGame().getCardCounts();
@@ -430,7 +477,9 @@ export class Room {
     }
     const expiresAt = Date.now() + this.options.callTimeoutMs;
     this.actionDeadline = { seat, kind: 'call', expiresAt };
-    this.io.to(this.id).emit('game:deadline', this.actionDeadline);
+    this.io.to(this.memberAt(seat).socketId).emit('game:deadline', {
+      ...this.actionDeadline, serverNow: Date.now(),
+    });
     this.actionTimer = setTimeout(() => {
       if (!this.game || this.game.phase !== 'calling' || this.game.currentSeat !== seat) {
         return;
@@ -495,7 +544,9 @@ export class Room {
       expiresAt,
       quickPass: !canRespond,
     };
-    this.io.to(this.id).emit('game:deadline', this.actionDeadline);
+    this.io.to(this.memberAt(seat).socketId).emit('game:deadline', {
+      ...this.actionDeadline, serverNow: Date.now(),
+    });
     this.actionTimer = setTimeout(() => {
       if (!this.game || this.game.phase !== 'playing' || this.game.currentSeat !== seat) {
         return;
@@ -549,9 +600,8 @@ export class Room {
   private scheduleRematchTimeout(): void {
     this.clearRematchTimer();
     this.rematchExpiresAt = Date.now() + this.options.rematchTimeoutMs;
-    this.io.to(this.id).emit('game:rematch-state', this.rematchState());
     this.rematchTimer = setTimeout(() => {
-      this.cancelRematch('30 秒内未全部确认，再来一局已取消');
+      this.cancelRematch('投票超时，再来一局已取消');
     }, this.options.rematchTimeoutMs);
   }
 
@@ -585,6 +635,7 @@ export class Room {
       count: this.rematchVotes.size,
       total: this.members.size,
       expiresAt: this.rematchExpiresAt,
+      serverNow: Date.now(),
     };
   }
 
@@ -695,13 +746,22 @@ export class RoomManager {
   private readonly database: GameDatabase;
   private readonly options: RoomOptions;
   private readonly rooms = new Map<string, Room>();
-  // 按房间分组，保证多个机器人房并存时同一座位号的机器人不会共用大脑。
-  private readonly botBrains = new Map<string, Map<number, BotBrain>>();
+  private readonly cleanup: NodeJS.Timeout;
 
   constructor(io: Server, database: GameDatabase, options: RoomOptions) {
     this.io = io;
     this.database = database;
     this.options = options;
+    this.cleanup = setInterval(() => {
+      for (const room of this.rooms.values()) this.releaseIdleRoom(room);
+    }, 60_000).unref();
+  }
+
+  private releaseIdleRoom(room: Room): void {
+    if (room.releaseIdleSeats(Date.now() - 120_000)) {
+      room.close();
+      this.rooms.delete(room.id);
+    }
   }
 
   createRoom(
@@ -714,9 +774,9 @@ export class RoomManager {
       withBots: false,
     },
   ): CreateRoomResult {
+    if (socket.data.roomId) throw new Error('请先退出当前房间');
+    if (mode !== 'dahua' && mode !== 'dapengyou') throw new Error('玩法无效');
     const roomId = this.generateRoomId();
-    const botBrains = new Map<number, BotBrain>();
-    this.botBrains.set(roomId, botBrains);
     const room = new Room(
       this.io,
       this.database,
@@ -724,7 +784,6 @@ export class RoomManager {
       mode,
       roomOptions.kind,
       this.options,
-      botBrains,
     );
     const result = room.addMember(socket, nickname, playerToken);
     if (roomOptions.withBots) {
@@ -744,12 +803,16 @@ export class RoomManager {
     playerToken?: string,
     entry: RoomKind = 'normal',
   ): JoinRoomResult {
+    if (socket.data.roomId && socket.data.roomId !== roomId) throw new Error('请先退出当前房间');
     const room = this.rooms.get(roomId);
     if (!room) {
       throw new Error('房间不存在');
     }
     if (room.kind !== entry) {
       throw new Error('房间入口不匹配');
+    }
+    if (socket.data.roomId && !room.ownsSeat(socket.id, playerToken)) {
+      throw new Error('请先退出当前房间');
     }
     const result = room.addMember(socket, nickname, playerToken);
     room.joinSocket(socket, result.seat);
@@ -789,33 +852,26 @@ export class RoomManager {
   leave(socket: Socket): void {
     const { room, seat } = this.resolve(socket);
     socket.leave(room.id);
+    delete socket.data.roomId;
     room.leave(seat);
+    this.releaseIdleRoom(room);
   }
 
   disconnect(socket: Socket): void {
-    for (const room of this.rooms.values()) {
-      if (room.getMemberSeat(socket.id) !== undefined) {
-        room.markDisconnected(socket.id);
-      }
-    }
+    this.rooms.get(socket.data.roomId)?.markDisconnected(socket.id);
   }
 
   close(): void {
-    for (const room of this.rooms.values()) {
-      room.close();
-    }
+    clearInterval(this.cleanup);
+    for (const room of this.rooms.values()) room.close();
     this.rooms.clear();
-    this.botBrains.clear();
   }
 
   private resolve(socket: Socket): { room: Room; seat: number } {
-    for (const room of this.rooms.values()) {
-      const seat = room.getMemberSeat(socket.id);
-      if (seat !== undefined) {
-        return { room, seat };
-      }
-    }
-    throw new Error('你尚未加入房间');
+    const room = this.rooms.get(socket.data.roomId);
+    const seat = room?.getMemberSeat(socket.id);
+    if (!room || seat === undefined) throw new Error('你尚未加入房间');
+    return { room, seat };
   }
 
   private generateRoomId(): string {

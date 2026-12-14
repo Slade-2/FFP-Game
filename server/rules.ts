@@ -45,7 +45,7 @@ export const LEAD_TYPE_RANK: Record<PlayType, number> = {
 };
 
 function isCard(card: Card): boolean {
-  return Number.isInteger(card.r)
+  return card != null && Number.isInteger(card.r)
     && Number.isInteger(card.s)
     && card.r >= 0
     && card.r <= 12
@@ -53,107 +53,54 @@ function isCard(card: Card): boolean {
     && card.s <= 3;
 }
 
-function hasDuplicateCards(cards: Card[]): boolean {
-  return new Set(cards.map((card) => `${card.r}:${card.s}`)).size !== cards.length;
-}
-
-function maxCard(cards: Card[]): Card {
-  return [...cards].sort((a, b) => b.r - a.r || b.s - a.s)[0];
-}
-
-function isStraight(cards: Card[]): boolean {
-  const ranks = [...new Set(cards.map((card) => card.r))].sort((a, b) => a - b);
-  return ranks.length === 5
-    && ranks[0] >= 0
-    && ranks[4] <= 10
-    && ranks.every((rank, index) => index === 0 || rank === ranks[index - 1] + 1);
-}
-
-function countRanks(cards: Card[]): Map<number, number> {
-  const counts = new Map<number, number>();
-  for (const card of cards) {
-    counts.set(card.r, (counts.get(card.r) ?? 0) + 1);
-  }
-  return counts;
-}
-
-function rankWithCount(cards: Card[], count: number): number | undefined {
-  for (const [rank, rankCount] of countRanks(cards)) {
-    if (rankCount === count) {
-      return rank;
-    }
-  }
-  return undefined;
-}
-
 export function detect(cards: Card[]): Play | null {
-  if (!Array.isArray(cards) || cards.length < 1 || cards.length > 5) {
-    return null;
-  }
-  if (!cards.every(isCard) || hasDuplicateCards(cards)) {
-    return null;
-  }
-
-  const [first] = cards;
-
+  if (!Array.isArray(cards) || cards.length < 1 || cards.length > 5) return null;
+  const first = cards[0];
+  if (!isCard(first)) return null;
   if (cards.length === 1) {
-    return { type: 'SINGLE', cards: [...cards], key: { r: first.r, s: first.s } };
+    return { type: 'SINGLE', cards: [first], key: { r: first.r, s: first.s } };
   }
 
-  const counts = countRanks(cards);
-
-  if (cards.length === 2 && counts.size === 1) {
-    return {
-      type: 'PAIR',
-      cards: [...cards],
-      key: { r: first.r, maxSuit: Math.max(...cards.map((card) => card.s)) },
-    };
+  // 一手至多五张，直接检查重复并统计点数，不为每次判断创建 Map、Set 或排序副本。
+  let high = first;
+  let lowRank = first.r;
+  let firstCount = 1;
+  let otherRank = -1;
+  let twoRanks = true;
+  let sameSuit = true;
+  let distinctRanks = true;
+  for (let i = 1; i < cards.length; i++) {
+    const card = cards[i];
+    if (!isCard(card)) return null;
+    for (let j = 0; j < i; j++) {
+      if (cards[j].r !== card.r) continue;
+      if (cards[j].s === card.s) return null;
+      distinctRanks = false;
+    }
+    if (card.r === first.r) firstCount++;
+    else if (otherRank < 0) otherRank = card.r;
+    else if (otherRank !== card.r) twoRanks = false;
+    if (card.s !== first.s) sameSuit = false;
+    if (byCard(card, high) > 0) high = card;
+    lowRank = Math.min(lowRank, card.r);
   }
 
-  if (cards.length === 3 && counts.size === 1) {
-    return { type: 'TRIPLE', cards: [...cards], key: { r: first.r } };
+  if (cards.length < 5) {
+    if (firstCount !== cards.length) return null;
+    if (cards.length === 2) {
+      return { type: 'PAIR', cards: [...cards], key: { r: first.r, maxSuit: high.s } };
+    }
+    return { type: cards.length === 3 ? 'TRIPLE' : 'FOUR', cards: [...cards], key: { r: first.r } };
   }
-
-  if (cards.length === 4 && counts.size === 1) {
-    return { type: 'FOUR', cards: [...cards], key: { r: first.r } };
+  if (twoRanks) {
+    const mainRank = firstCount >= 3 ? first.r : otherRank;
+    const type = firstCount === 1 || firstCount === 4 ? 'FOUR_WITH_ONE' : 'FULL_HOUSE';
+    return { type, cards: [...cards], key: { r: mainRank } };
   }
-
-  if (cards.length === 5) {
-    const rankCounts = [...counts.values()].sort((a, b) => a - b);
-    const isFullHouse = rankCounts.length === 2 && rankCounts[0] === 2 && rankCounts[1] === 3;
-    if (isFullHouse) {
-      const tripleRank = rankWithCount(cards, 3) as number;
-      return { type: 'FULL_HOUSE', cards: [...cards], key: { r: tripleRank } };
-    }
-
-    const isFourWithOne = rankCounts.length === 2 && rankCounts[0] === 1 && rankCounts[1] === 4;
-    if (isFourWithOne) {
-      const fourRank = rankWithCount(cards, 4) as number;
-      return { type: 'FOUR_WITH_ONE', cards: [...cards], key: { r: fourRank } };
-    }
-
-    const sameSuit = cards.every((card) => card.s === first.s);
-    const straight = isStraight(cards);
-    const high = maxCard(cards);
-
-    if (sameSuit && straight) {
-      return {
-        type: 'STRAIGHT_FLUSH',
-        cards: [...cards],
-        key: { r: high.r, s: high.s },
-      };
-    }
-
-    if (straight) {
-      return { type: 'STRAIGHT', cards: [...cards], key: { r: high.r, s: high.s } };
-    }
-
-    if (sameSuit) {
-      return { type: 'FLUSH', cards: [...cards], key: { r: high.r, s: high.s } };
-    }
-  }
-
-  return null;
+  const straight = distinctRanks && high.r <= 10 && high.r - lowRank === 4;
+  if (!sameSuit && !straight) return null;
+  const type = straight ? (sameSuit ? 'STRAIGHT_FLUSH' : 'STRAIGHT') : 'FLUSH';
+  return { type, cards: [...cards], key: { r: high.r, s: high.s } };
 }
 
 function compareKeys(
@@ -181,8 +128,10 @@ function compareKeys(
 }
 
 export function beats(previousCards: Card[], nextCards: Card[]): boolean {
-  const previous = detect(previousCards);
-  const next = detect(nextCards);
+  return beatsPlay(detect(previousCards), detect(nextCards));
+}
+
+function beatsPlay(previous: Play | null, next: Play | null): boolean {
   if (!previous || !next) {
     return false;
   }
@@ -224,9 +173,8 @@ export function findSmallestWinningPlay(
   tableCards: Card[] | null,
   mustIncludeDiamondFour = false,
 ): Card[] | null {
-  const sortedHand = [...hand].sort((a, b) => a.r - b.r || a.s - b.s);
-
   if (!tableCards) {
+    const sortedHand = [...hand].sort(byCard);
     if (mustIncludeDiamondFour) {
       const diamondFour = sortedHand.find((card) => card.r === 0 && card.s === 0);
       return diamondFour ? [{ ...diamondFour }] : null;
@@ -234,38 +182,109 @@ export function findSmallestWinningPlay(
     return sortedHand[0] ? [{ ...sortedHand[0] }] : null;
   }
 
-  const candidates = findAllWinningPlays(sortedHand, tableCards);
+  const candidates = findAllWinningPlays(hand, tableCards);
   candidates.sort(comparePlayStrength);
   return candidates[0] ?? null;
 }
 
-export function findAllWinningPlays(hand: Card[], tableCards: Card[]): Card[][] {
-  if (!detect(tableCards)) {
-    return [];
-  }
+function byCard(a: Card, b: Card): number {
+  return a.r - b.r || a.s - b.s;
+}
 
-  const sortedHand = [...hand].sort((a, b) => a.r - b.r || a.s - b.s);
-  const candidates: Card[][] = [];
+function byCards(left: Card[], right: Card[]): number {
+  for (let i = 0; i < left.length; i++) {
+    const diff = byCard(left[i], right[i]);
+    if (diff) return diff;
+  }
+  return 0;
+}
+
+// 只在同点数或同花色的组内取组合。visit 只在本次调用期间借用 picked。
+function choose(group: Card[], count: number, visit: (picked: Card[]) => void): void {
+  if (group.length < count) return;
+  if (group.length === count) {
+    visit(group);
+    return;
+  }
   const picked: Card[] = [];
-  const collect = (start: number, targetSize: number): void => {
-    if (picked.length === targetSize) {
-      if (beats(tableCards, picked)) {
-        candidates.push(picked.map((card) => ({ ...card })));
-      }
+  function collect(start: number): void {
+    if (picked.length === count) {
+      visit(picked);
       return;
     }
-    for (let index = start; index < sortedHand.length; index += 1) {
-      picked.push(sortedHand[index]);
-      collect(index + 1, targetSize);
+    const end = group.length - count + picked.length;
+    for (let i = start; i <= end; i++) {
+      picked.push(group[i]);
+      collect(i + 1);
       picked.pop();
     }
-  };
+  }
+  collect(0);
+}
 
-  for (let size = 1; size <= Math.min(5, sortedHand.length); size += 1) {
-    collect(0, size);
+export function findAllWinningPlays(hand: Card[], tableCards: Card[]): Card[][] {
+  const previous = detect(tableCards);
+  if (!previous || hand.length < tableCards.length) return [];
+
+  const sorted = [...hand].sort(byCard);
+  const winners: Card[][] = [];
+  const consider = (cards: Card[]): void => {
+    const next = detect(cards);
+    if (next && beatsPlay(previous, next)) {
+      winners.push(cards.map(card => ({ ...card })));
+    }
+  };
+  const size = tableCards.length;
+  if (size === 1) {
+    for (const card of sorted) consider([card]);
+    return winners;
   }
 
-  return candidates;
+  const ranks: Card[][] = Array.from({ length: 13 }, () => []);
+  for (const card of sorted) {
+    if (isCard(card)) ranks[card.r].push(card);
+  }
+  if (size < 5) {
+    for (const group of ranks) choose(group, size, consider);
+    return winners;
+  }
+
+  // 五张牌型可以跨级。按结构生成，再复用同一套牌型识别和比较规则。
+  for (const group of ranks) {
+    if (group.length < 3) continue;
+    for (const other of ranks) {
+      if (other === group || !other.length) continue;
+      if (other.length >= 2) {
+        choose(group, 3, triple => choose(other, 2, pair => {
+          consider([...triple, ...pair].sort(byCard));
+        }));
+      }
+      if (group.length === 4) {
+        for (const kicker of other) consider([...group, kicker].sort(byCard));
+      }
+    }
+  }
+  const run: Card[] = [];
+  function extendRun(rank: number): void {
+    if (run.length === 5) {
+      consider(run);
+      return;
+    }
+    for (const card of ranks[rank]) {
+      run.push(card);
+      extendRun(rank + 1);
+      run.pop();
+    }
+  }
+  for (let start = 0; start <= 6; start++) extendRun(start);
+  for (let suit = 0; suit < 4; suit++) {
+    choose(sorted.filter(card => card.s === suit), 5, flush => {
+      // 同花顺已在顺子中生成。2、3 仍可组成普通同花。
+      if (flush[4].r > 10 || flush[4].r - flush[0].r !== 4) consider(flush);
+    });
+  }
+  // 等强候选保持原先按手牌升序枚举的顺序，机器人据此打破平局。
+  return winners.sort(byCards);
 }
 
 export function comparePlayStrength(leftCards: Card[], rightCards: Card[]): number {
@@ -274,22 +293,8 @@ export function comparePlayStrength(leftCards: Card[], rightCards: Card[]): numb
   if (!left || !right) {
     return 0;
   }
-  const leftKey = [
-    LEAD_TYPE_RANK[left.type],
-    left.cards.length,
-    left.key.r,
-    left.key.s ?? left.key.maxSuit ?? -1,
-  ];
-  const rightKey = [
-    LEAD_TYPE_RANK[right.type],
-    right.cards.length,
-    right.key.r,
-    right.key.s ?? right.key.maxSuit ?? -1,
-  ];
-  for (let index = 0; index < leftKey.length; index += 1) {
-    if (leftKey[index] !== rightKey[index]) {
-      return leftKey[index] - rightKey[index];
-    }
-  }
-  return 0;
+  return LEAD_TYPE_RANK[left.type] - LEAD_TYPE_RANK[right.type]
+    || left.cards.length - right.cards.length
+    || left.key.r - right.key.r
+    || (left.key.s ?? left.key.maxSuit ?? -1) - (right.key.s ?? right.key.maxSuit ?? -1);
 }

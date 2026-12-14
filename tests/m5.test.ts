@@ -57,13 +57,13 @@ async function createFourPlayerGame(
     nickname: '玩家1',
     mode,
   });
-  const joins = [{ socket: sockets[0], ...created }];
+  const joins = [{ socket: sockets[0], playerToken: created.playerToken, seat: created.seat }];
   for (let index = 1; index < sockets.length; index += 1) {
     const joined = await emitAck(sockets[index], 'room:join', {
       roomId: created.roomId,
       nickname: `玩家${index + 1}`,
     });
-    joins.push({ socket: sockets[index], ...joined });
+    joins.push({ socket: sockets[index], playerToken: joined.playerToken, seat: joined.seat });
   }
   return { sockets, joins, roomId: created.roomId as string };
 }
@@ -138,3 +138,41 @@ function emitAck(
     socket.emit(event, payload, resolve);
   });
 }
+
+describe('会话与私有状态隔离', () => {
+  it('积分榜不发凭证，拒绝重复入座和无效操作，退出后可重新开房', async () => {
+    const harness = await createHarness({});
+    const socket = await connect(harness);
+    expect((await emitAck(socket, 'room:create', { mode: 'invalid' })).ok).toBe(false);
+    const session = await emitAck(socket, 'room:create', { nickname: '测试' });
+    const board = await (await fetch(harness.url + '/api/leaderboard')).json();
+    expect(board.players).toEqual([{ nickname: '测试', score: 0 }]);
+    expect((await emitAck(socket, 'room:create', {})).ok).toBe(false);
+    expect((await emitAck(socket, 'room:join', { roomId: session.roomId })).ok).toBe(false);
+    expect((await emitAck(socket, 'room:ready', { ready: 'false' })).ok).toBe(false);
+    expect((await emitAck(socket, 'game:play', { cards: [null] })).ok).toBe(false);
+    expect((await emitAck(socket, 'room:leave', {})).ok).toBe(true);
+    expect((await emitAck(socket, 'room:join', { roomId: session.roomId })).ok).toBe(false);
+    expect((await emitAck(socket, 'room:create', {})).ok).toBe(true);
+  });
+
+  it('新连接接管座位后，旧连接失效，私有应牌和倒计时只重放给行动者', async () => {
+    const harness = await createHarness({});
+    const { sockets, joins, roomId } = await createFourPlayerGame(harness, 'dahua');
+    const first = once(sockets[0], 'game:turn');
+    await Promise.all(sockets.map(socket => emitAck(socket, 'room:ready', {})));
+    const actor = ((await first).payload as { seat: number }).seat;
+    for (const index of [(actor + 1) % 4, actor]) {
+      const replacement = await connect(harness);
+      const controls: string[] = [];
+      replacement.on('game:deadline', () => controls.push('deadline'));
+      replacement.on('game:turn-control', () => controls.push('control'));
+      const replaced = once(sockets[index], 'room:replaced');
+      const result = await emitAck(replacement, 'room:join', { roomId, playerToken: joins[index].playerToken });
+      expect(result.reconnected).toBe(true);
+      await withTimeout(replaced, 500);
+      expect(controls).toEqual(actor === index ? ['control', 'deadline'] : []);
+      expect((await emitAck(sockets[index], 'room:leave', {})).ok).toBe(false);
+    }
+  });
+});

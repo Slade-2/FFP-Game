@@ -9,7 +9,8 @@ export interface StoredPlayer {
   score: number;
 }
 
-export interface MatchPlayer extends StoredPlayer {
+export interface MatchPlayer extends Pick<StoredPlayer, 'token' | 'nickname'> {
+  score?: number;
   seat: number;
 }
 
@@ -104,6 +105,9 @@ export class GameDatabase {
       ) VALUES (?, ?, ?, ?, ?, ?)
     `);
 
+    const insertMember = this.db.prepare(
+      'INSERT INTO match_members (token, match_id) VALUES (?, ?)',
+    );
     const transaction = this.db.transaction(() => {
       const totals: StoredPlayer[] = [];
       for (const player of record.players) {
@@ -115,7 +119,7 @@ export class GameDatabase {
         });
         totals.push(selectPlayer.get(player.token) as StoredPlayer);
       }
-      insertMatch.run(
+      const match = insertMatch.run(
         record.roomId,
         record.mode,
         JSON.stringify(record.rankings),
@@ -123,20 +127,23 @@ export class GameDatabase {
         JSON.stringify(record.players),
         now,
       );
+      for (const player of record.players) {
+        insertMember.run(player.token, match.lastInsertRowid);
+      }
       return totals;
     });
 
     return transaction();
   }
 
-  leaderboard(limit = 50): StoredPlayer[] {
+  leaderboard(limit = 50): Pick<StoredPlayer, 'nickname' | 'score'>[] {
     const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
     return this.db.prepare(`
-      SELECT token, nickname, score
+      SELECT nickname, score
       FROM players
       ORDER BY score DESC, updated_at ASC
       LIMIT ?
-    `).all(safeLimit) as StoredPlayer[];
+    `).all(safeLimit) as Pick<StoredPlayer, 'nickname' | 'score'>[];
   }
 
   listMatches(token: string, limit = 30): MatchHistoryRecord[] {
@@ -144,11 +151,11 @@ export class GameDatabase {
     const rows = this.db.prepare(`
       SELECT
         id, room_id, mode, rankings_json, score_changes_json, players_json, created_at
-      FROM matches
-      WHERE players_json LIKE ?
-      ORDER BY id DESC
+      FROM match_members JOIN matches ON match_id = id
+      WHERE token = ?
+      ORDER BY match_id DESC
       LIMIT ?
-    `).all(`%${token}%`, Math.max(50, safeLimit * 5)) as MatchRow[];
+    `).all(token, safeLimit) as MatchRow[];
 
     const records: MatchHistoryRecord[] = [];
     for (const row of rows) {
@@ -178,9 +185,6 @@ export class GameDatabase {
         });
       } catch {
         continue;
-      }
-      if (records.length >= safeLimit) {
-        break;
       }
     }
     return records;
@@ -212,5 +216,23 @@ export class GameDatabase {
       CREATE INDEX IF NOT EXISTS idx_players_score
       ON players(score DESC);
     `);
+
+    // 旧版成员存在 JSON 中。仅首次升级回填，建表和导入要么一起成功，要么一起回滚。
+    this.db.transaction(() => {
+      if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'match_members'").get()) return;
+      this.db.exec(`
+        CREATE TABLE match_members (
+          token TEXT NOT NULL,
+          match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+          PRIMARY KEY (token, match_id)
+        ) WITHOUT ROWID;
+        INSERT OR IGNORE INTO match_members (token, match_id)
+        SELECT json_extract(member.value, '$.token'), matches.id
+        FROM matches, json_each(
+          CASE WHEN json_valid(players_json) THEN players_json ELSE '[]' END
+        ) AS member
+        WHERE member.type = 'object';
+      `);
+    }).immediate();
   }
 }
