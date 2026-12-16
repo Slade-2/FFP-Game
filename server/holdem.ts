@@ -1,0 +1,94 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import type { GamePlayer } from './game';
+import { HoldemHand, nextSeat, type HoldemAction } from './holdemHand';
+import { LEVEL_MS, placeEliminations, smallBlind, type Standing } from './holdemRules';
+
+export type TournamentResult = (GamePlayer & Standing)[];
+export type HoldemState = ReturnType<HoldemTournament['snapshot']>;
+
+export class HoldemTournament {
+  hand: HoldemHand;
+  deadline = 0;
+  turnId = '';
+  private level = 1;
+  private handNumber = 1;
+  private readonly places: Standing[] = [];
+
+  constructor(private readonly entrants: GamePlayer[], private readonly startedAt: number) {
+    const stacks = entrants.map(p => ({ seat: p.seat, chips: 1500 }));
+    this.hand = new HoldemHand(stacks, stacks[randomInt(stacks.length)].seat, smallBlind(1) * 2);
+    this.schedule(startedAt);
+  }
+
+  act(seat: number, turnId: string, action: HoldemAction, amount: number | undefined, now: number) {
+    if (turnId !== this.turnId || now >= this.deadline) throw new Error('行动已过期');
+    this.hand.act(seat, action, amount);
+    this.schedule(now);
+  }
+
+  // 同一桌始终只等待一个时刻：当前行动截止，或上一手结果展示结束。
+  tick(now: number): TournamentResult | null {
+    if (now < this.deadline) return null;
+    if (!this.hand.result) {
+      this.hand.timeout();
+    } else if (this.places.length === this.entrants.length) {
+      return this.places.map(place => ({
+        ...place, nickname: this.entrants.find(p => p.seat === place.seat)!.nickname,
+      })).sort((a, b) => a.rank - b.rank);
+    } else {
+      const remaining = this.hand.players.filter(p => p.chips > 0);
+      const button = nextSeat(remaining, this.hand.button).seat;
+      this.level = this.levelAt(now);
+      this.handNumber++;
+      this.hand = new HoldemHand(remaining, button, smallBlind(this.level) * 2);
+    }
+    this.schedule(now);
+    return null;
+  }
+
+  private levelAt(now: number) {
+    return 1 + Math.floor((now - this.startedAt) / LEVEL_MS);
+  }
+
+  private schedule(now: number) {
+    this.turnId = randomUUID();
+    const result = this.hand.result;
+    if (!result) {
+      this.deadline = now + 30_000;
+      return;
+    }
+    const eliminated = this.hand.players.filter(p => p.chips === 0);
+    const remaining = this.hand.players.length - eliminated.length;
+    const n = this.entrants.length;
+    this.places.push(...placeEliminations(eliminated, remaining, n));
+    if (remaining === 1) {
+      const winner = this.hand.players.find(p => p.chips > 0)!;
+      this.places.push({ seat: winner.seat, rank: 1, scoreChange: (n - 1) * 2 });
+    }
+    this.deadline = now + (result.awards.length > 1 ? 10_000 : 7_000);
+  }
+
+  // 白名单构造每个座位的报文，牌堆、其他人的底牌和未公开的牌力都留在服务端。
+  snapshot(viewer: number, serverNow: number) {
+    const { hand, level } = this;
+    return {
+      handNumber: this.handNumber, street: hand.street, board: hand.board, pots: hand.potAmounts,
+      button: hand.button, smallSeat: hand.smallSeat, bigSeat: hand.bigSeat,
+      level, small: hand.bigBlind / 2, big: hand.bigBlind,
+      nextAt: this.startedAt + level * LEVEL_MS,
+      nextSmall: smallBlind(Math.max(level + 1, this.levelAt(serverNow))),
+      serverNow, deadline: this.deadline, turnId: this.turnId,
+      actor: hand.actor, options: hand.options(viewer), result: hand.result,
+      players: this.entrants.map(({ seat }) => {
+        const p = hand.players.find(item => item.seat === seat);
+        const rank = this.places.find(item => item.seat === seat)?.rank ?? null;
+        const reveal = p && (seat === viewer || (hand.result?.showdown && !p.folded));
+        return {
+          seat, rank, chips: p?.chips ?? 0, bet: p?.bet ?? 0, action: p?.action ?? null,
+          folded: p?.folded ?? false, allIn: Boolean(p && p.committed === p.startingChips),
+          cards: reveal ? p.cards : [],
+        };
+      }),
+    };
+  }
+}

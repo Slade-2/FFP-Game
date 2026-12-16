@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Bot, Check, Copy, Hash, Plus, UserRound } from '
 import { modeNames } from '../cards';
 import { entry } from '../socket';
 import type { GameMode, RoomState } from '../types';
+import RoomChat from './RoomChat.vue';
 
 const props = defineProps<{
   invite: string;
@@ -23,6 +24,7 @@ const modes = [
   { key: 'dahua', title: '打花', subtitle: '个人战', suits: ['♠'] },
   { key: 'dapengyou', title: '积分', subtitle: '打朋友', suits: ['♣', '♥'] },
   { key: 'tribute', title: '贡牌', subtitle: '打朋友', suits: ['♠', '♦'] },
+  { key: 'holdem', title: '德州扑克', subtitle: '锦标赛', suits: ['♠', '♥'] },
 ] as const;
 const mode = ref<GameMode>('dahua');
 const withBots = ref(false);
@@ -30,7 +32,9 @@ const code = ref(props.invite);
 const nameInput = ref<HTMLInputElement>();
 const codeInput = ref<HTMLInputElement>();
 const fallback = ref('');
-const seats = computed(() => [0, 1, 2, 3].map(i => props.room?.players.find(p => p.seat === i)));
+const holdem = computed(() => props.room?.mode === 'holdem');
+const seats = computed(() => Array.from({ length: holdem.value ? 6 : 4 }, (_, i) => props.room?.players.find(p => p.seat === i)));
+const online = computed(() => seats.value.filter(p => p?.connected).length);
 const ready = computed(() => props.seat !== null && seats.value[props.seat]?.ready);
 const practice = computed(() => entry === 'test' || seats.value.some(p => p?.isBot));
 
@@ -49,7 +53,7 @@ function submit(join: boolean) {
     codeInput.value?.focus();
     return emit('notify', '请输入 4 位房号');
   }
-  emit('enter', join ? { roomId: code.value } : { mode: mode.value, withBots: withBots.value });
+  emit('enter', join ? { roomId: code.value } : { mode: mode.value, withBots: mode.value !== 'holdem' && withBots.value });
 }
 
 async function copyLink() {
@@ -91,8 +95,9 @@ async function copyLink() {
           <legend>选择玩法</legend>
           <div class="mode-picker">
             <button
-              v-for="item in modes" :key="item.key" :aria-label="item.key === 'dahua' ? undefined : modeNames[item.key]" :aria-pressed="mode === item.key"
-              :class="{ chosen: mode === item.key }" @click="mode = item.key"
+              v-for="item in modes" :key="item.key" :aria-pressed="mode === item.key"
+              :aria-label="item.key === 'dapengyou' || item.key === 'tribute' ? modeNames[item.key] : undefined"
+              :class="{ chosen: mode === item.key, poker: item.key === 'holdem' }" @click="mode = item.key"
             >
               <span class="mini-deck" aria-hidden="true">
                 <i v-for="suit in item.suits" :key="suit">{{ suit }}</i>
@@ -102,7 +107,7 @@ async function copyLink() {
             </button>
           </div>
         </fieldset>
-        <label v-if="entry === 'test'" class="test-toggle">
+        <label v-if="entry === 'test' && mode !== 'holdem'" class="test-toggle">
           <input v-model="withBots" type="checkbox" /> 加入 3 个机器人
         </label>
         <button class="primary create" :disabled="busy" @click="submit(false)">
@@ -121,10 +126,11 @@ async function copyLink() {
         </form>
       </section>
 
-      <section v-else class="paper room-panel">
+      <section v-else class="paper room-panel" :class="{ tournament: holdem }">
         <div class="room-top">
           <button class="back" aria-label="返回大厅" @click="emit('leave')"><ArrowLeft /></button>
-          <span>{{ modeNames[room.mode] }} · {{ room.players.length }}/4 人</span>
+          <span>{{ modeNames[room.mode] }} · {{ room.players.length }}/{{ seats.length }} 人</span>
+          <RoomChat :seat="seat" />
         </div>
         <h1>房间 <b>{{ room.roomId }}</b></h1>
         <button class="copy" @click="copyLink"><Copy :size="16" />复制邀请链接</button>
@@ -138,21 +144,32 @@ async function copyLink() {
               <i class="portrait" :class="'cat-' + i" />
               <strong class="truncate">{{ player.nickname }}</strong>
               <small v-if="i === seat" class="me">我</small>
-              <span :class="{ ready: player.connected && player.ready }">
+              <span v-if="holdem" :class="{ ready: player.connected }">
+                {{ !player.connected ? '离线' : i === room.hostSeat ? '房主' : '已入座' }}
+              </span>
+              <span v-else :class="{ ready: player.connected && player.ready }">
                 {{ !player.connected ? '离线' : player.ready ? '已准备' : '未准备' }}
               </span>
             </template>
             <template v-else>
               <i class="unoccupied"><UserRound :size="18" /></i>
               <span>等待入座</span>
-              <button :disabled="busy" @click="emit('act', 'room:add-bot')"><Bot :size="17" />添加机器人</button>
+              <button v-if="!holdem" :disabled="busy" @click="emit('act', 'room:add-bot')"><Bot :size="17" />添加机器人</button>
             </template>
           </li>
         </ul>
-        <button class="primary" :class="{ prepared: ready }" :disabled="busy" @click="emit('act', 'room:ready', { ready: !ready })">
-          <Check v-if="!ready" :size="20" />{{ ready ? '取消准备' : '准备' }}
-        </button>
-        <p>{{ practice ? '四人准备后开局 · 本局不计入总分' : '四人全部准备后自动开局' }}</p>
+        <template v-if="holdem">
+          <button class="primary" data-chat-stop :disabled="busy || seat !== room.hostSeat || online < 2" @click="emit('act', 'holdem:start')">
+            {{ seat === room.hostSeat ? '开始比赛' : '等待房主开赛' }} · {{ online }} 人在线
+          </button>
+          <p>2–6 人 · 每人 1500 筹码 · 开赛时在线即参赛{{ practice ? ' · 不计分' : '' }}</p>
+        </template>
+        <template v-else>
+          <button class="primary" data-chat-stop :class="{ prepared: ready }" :disabled="busy" @click="emit('act', 'room:ready', { ready: !ready })">
+            <Check v-if="!ready" :size="20" />{{ ready ? '取消准备' : '准备' }}
+          </button>
+          <p>{{ practice ? '四人准备后开局 · 本局不计入总分' : '四人全部准备后自动开局' }}</p>
+        </template>
       </section>
       <small class="connection" :class="{ online: connected }">
         {{ entry === 'test' ? '测试房 · ' : '' }}{{ connected ? '已连接' : '连接中' }}

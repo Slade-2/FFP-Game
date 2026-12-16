@@ -5,6 +5,7 @@ import { cardKey, modeNames, playNames, signed, sortCards } from '../cards';
 import type { GameOver, RematchState, RoomState } from '../types';
 import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
+import RoomChat from './RoomChat.vue';
 
 const props = defineProps<{
   room: RoomState;
@@ -44,6 +45,7 @@ const rows = computed(() => props.result.rankings.map(seat => {
       <header>
         <div class="title">
           <h1><Trophy class="cup" />{{ result.rankings[0] === seat ? '拿下头游' : '本局结算' }}</h1>
+          <RoomChat :seat="seat" />
           <button v-if="hasReview" class="review-button" @click="$emit('review')">
             <ArrowLeftRight :size="15" />换牌记录
           </button>
@@ -81,7 +83,7 @@ const rows = computed(() => props.result.rankings.map(seat => {
         </li>
       </ol>
       <div v-if="room.mode === 'tribute'" class="next-round">{{ nextRound }}</div>
-      <footer>
+      <footer data-chat-stop>
         <button @click="$emit('leave')">返回大厅</button>
         <button class="primary" :disabled="busy || room.players.length !== 4" @click="$emit('vote', !voted)">
           {{ room.players.length !== 4 ? '有玩家已离开' : voted ? '取消投票' : '再来一局' }}
@@ -206,6 +208,12 @@ footer .countdown { color: inherit; }
   .spread { --w: min(4dvh, (100cqw - 24px) / 13); }
   .next-round { margin: 0 auto 6px; }
 }
+@media (max-width: 389px) {
+  .title { gap: 5px; }
+  .title .chat-toggle { width: 32px; height: 32px; }
+  .title .review-button { padding-inline: 7px; font-size: 12px; }
+  .title .review-button svg { display: none; }
+}
 @media (max-height: 680px) and (orientation: landscape) {
   .results { padding-block: max(6px, var(--top)) max(12px, var(--bottom)); }
   .paper { padding: 13px 18px 16px; }
@@ -230,7 +238,8 @@ footer .countdown { color: inherit; }
 @media (max-height: 355px) and (orientation: landscape) {
   .paper { padding-block: 12px 14px; }
   .review-button { min-height: 30px; }
-  .scores { margin-block: 3px; }
+  .title .chat-toggle { width: 31px; height: 31px; }
+  .scores { margin-block: 1px; }
   .next-round { margin-bottom: 3px; }
 }
 </style>

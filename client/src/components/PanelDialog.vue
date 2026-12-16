@@ -3,10 +3,11 @@ import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { ArrowLeft, ChevronRight, History, RefreshCw, Trophy, X } from '@lucide/vue';
 import { modeNames, signed } from '../cards';
 import TransferList from './TransferList.vue';
-import type { GameState, LeaderboardPlayer, MatchHistory, Panel, ScoreTotal } from '../types';
+import type { GameMode, GameState, LeaderboardPlayer, MatchHistory, Panel, ScoreTotal } from '../types';
 
 const props = defineProps<{
   panel: Panel;
+  mode?: GameMode;
   token: string;
   players: ScoreTotal[];
   seat: number | null;
@@ -79,11 +80,27 @@ onUnmounted(() => controller?.abort());
         </section>
       </component>
       <div v-if="panel === 'leave'" class="confirm">
-        <p>离开后将由系统托管，本局仍按原规则结算。</p>
+        <p v-if="mode === 'holdem'">离开后仍保留座位并照常下盲。超时能过则过，否则弃牌。凭原房号可重新入座，比赛照常计分。</p>
+        <p v-else>离开后将由系统托管，本局仍按原规则结算。</p>
         <div><button class="secondary" @click="emit('close')">继续游戏</button>
           <button class="primary" @click="emit('leave')">确认离开</button></div>
       </div>
       <article v-else-if="panel === 'rules'" class="instructions">
+        <details v-if="!mode || mode === 'holdem'" :open="mode === 'holdem'" class="holdem-rules">
+          <summary>德州扑克 · 真人锦标赛</summary>
+          <p>2–6 人，房主开始时锁定在线席位，每人 1500 筹码。无前注、重购和增购。开赛后不能补位，剩一人时夺冠。</p>
+          <h3>发牌与下注</h3>
+          <p>每人两张底牌，先下注，依次发三张翻牌、一张转牌、一张河牌，每次发牌后再下注。庄家 D 顺时针轮换，左侧两位依次下小盲和大盲。单挑时庄家下小盲。翻牌前从大盲左侧开始，以后从庄家左侧开始。</p>
+          <p>可弃牌、过牌、跟注、加注或全下。加注到的金额包含本轮已下的筹码，增量至少为上次完整加注的增量，首次至少一个大盲。短全下不会让已行动的玩家重新获得加注权。预选跟注只对当前金额有效。</p>
+          <p>每次限时 30 秒，超时能过则过，否则弃牌。掉线仍要下盲，可用原浏览器回来继续。无人需要决定时自动发完，弃牌只剩一家时直接收池，不亮底牌。</p>
+          <h3>牌型与分池</h3>
+          <p>从七张中取最大的五张。由大到小为同花顺、四条、葫芦、同花、顺子、三条、两对、一对、高牌。A 可作最大牌，也可组成最小的 A–2–3–4–5。依次比关键点数和踢脚，花色不分大小。</p>
+          <p>全下只能赢取自己投入范围内的池。主池与各边池独立结算，无人跟注的多余筹码退回。平手均分，余筹从庄家左侧起顺时针分给赢家。</p>
+          <h3>升盲与积分</h3>
+          <p>每 5 分钟升一级，下一手生效。小盲/大盲依次为 10/20、15/30、25/50、50/100、75/150、100/200、150/300、200/400、300/600、400/800、600/1200、800/1600、1000/2000、1500/3000、2000/4000，此后从 3000/6000、4000/8000 起每两级翻倍。</p>
+          <p>手牌结算后筹码归零即淘汰，越晚淘汰名次越高。同手比较手初筹码，多者在前，相同则并列。N 人赛第 i 名得 (N + 1 − 2i) × 2 分，六人依次为 +10、+6、+2、−2、−6、−10。并列平分所占名次的积分，总和为零。测试房不记分。</p>
+        </details>
+        <section v-if="mode !== 'holdem'">
         <h3>四人一副牌</h3>
         <p>去掉大小王，每人 13 张。持有 ♦4 的人先出，首手须带 ♦4。逆时针轮流出牌，跟牌时可以不出。其他人都不出，最后出牌的人重新领出，已出完则轮到下一家。</p>
         <p>轻点选牌，也可以按住手牌左右滑动连选，回滑缩小范围。从已选牌开始滑动可取消选择。一次最多选 5 张。</p>
@@ -105,6 +122,7 @@ onUnmounted(() => controller?.abort());
         <p>独打赢，另三人各贡最大的 2 张。独打输，独打者贡最大的 6 张，由第一名、另两位赢家按剩牌从少到多轮选两轮。同张数从第一名的下家起按出牌顺序排。</p>
         <p>收几张就自选还几张，可还刚收到的牌，不能还 ♦4。按每位贡牌者的最大贡牌从大到小轮选还贡牌，每轮每人一张。只有一位贡牌者时直接收齐。</p>
         <p>测试房和有机器人的牌局不计入总分与战绩。</p>
+        </section>
       </article>
       <div v-else-if="loading || failed" class="empty" role="status">
         {{ failed ? '加载失败' : '正在加载…' }}
@@ -121,7 +139,7 @@ onUnmounted(() => controller?.abort());
       </template>
       <template v-else-if="selected">
         <button class="detail-back" @click="selected = undefined"><ArrowLeft :size="16" />返回列表</button>
-        <p>{{ modeNames[selected.mode] }} · 房间 {{ selected.roomId }} · {{ date.format(new Date(selected.createdAt)) }}</p>
+        <p>{{ modeNames[selected.mode] }}{{ selected.playerCount ? ' · ' + selected.playerCount + ' 人' : '' }} · 房间 {{ selected.roomId }} · {{ date.format(new Date(selected.createdAt)) }}</p>
         <ol class="standings">
           <li v-for="player in selected.players" :key="player.seat">
             <b :class="{ unfinished: !player.rank }">{{ player.rank ?? '未出完' }}</b><strong class="truncate">{{ player.nickname }}</strong>
@@ -131,12 +149,12 @@ onUnmounted(() => controller?.abort());
       </template>
       <div v-else-if="matches.length" class="matches">
         <button v-for="match in matches" :key="match.id" @click="selected = match">
-          <strong>{{ modeNames[match.mode] }}</strong>
+          <strong>{{ modeNames[match.mode] }}{{ match.playerCount ? ' · ' + match.playerCount + ' 人' : '' }}</strong>
           <small>{{ date.format(new Date(match.createdAt)) }}</small>
           <span>{{ match.rank ? '第' + match.rank + '名' : '未出完' }}</span> <b>{{ signed(match.scoreChange) }}</b><ChevronRight :size="16" />
         </button>
       </div>
-      <p v-else-if="panel === 'records'" class="empty"><History />暂无对局记录<small>与三位好友完成正式牌局后可在这里查看</small></p>
+      <p v-else-if="panel === 'records'" class="empty"><History />暂无对局记录<small>与好友完成正式牌局后可在这里查看</small></p>
     </section>
   </dialog>
 </template>

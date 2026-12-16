@@ -4,17 +4,19 @@ import { BookOpen, History, Trophy, WifiOff } from '@lucide/vue';
 import Lobby from './components/Lobby.vue';
 import TributeTable from './components/TributeTable.vue';
 import GameTable from './components/GameTable.vue';
+import HoldemTable from './components/HoldemTable.vue';
+import HoldemResults from './components/HoldemResults.vue';
 import PanelDialog from './components/PanelDialog.vue';
 import Results from './components/Results.vue';
 import { useGame } from './useGame';
 import type { Panel } from './types';
 
 const {
-  room, game, seat, token, nickname, invite, connected, pending, toast,
+  room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
   enter, act, leave, notify, reconnect,
 } = useGame();
 const panel = ref<Panel | null>(null);
-const playing = computed(() => room.value && room.value.phase !== 'waiting' && seat.value !== null);
+const playing = computed(() => room.value && (room.value.phase !== 'waiting' || !!standings.value) && seat.value !== null);
 const busy = computed(() => !connected.value || pending.value);
 const finishing = ref(false);
 watch(() => game.result, (result, _, onCleanup) => {
@@ -26,14 +28,24 @@ watch(() => game.result, (result, _, onCleanup) => {
     onCleanup(() => window.clearTimeout(timer));
   }
 });
-watch(playing, () => { panel.value = null; });
+watch([playing, standings], () => { panel.value = null; });
 </script>
 
 <template>
   <div class="app-shell" :class="{ playing }">
     <template v-if="playing && room && seat !== null">
+      <template v-if="room.mode === 'holdem'">
+        <HoldemResults
+          v-if="standings" :result="standings" :room="room" :seat="seat" :busy="busy"
+          @again="standings = null" @leave="leave" @records="panel = 'records'"
+        />
+        <HoldemTable
+          v-else-if="holdem" :state="holdem" :room="room" :seat="seat" :busy="busy"
+          @act="act" @panel="panel = $event" @notify="notify"
+        />
+      </template>
       <TributeTable
-        v-if="room.phase === 'tribute' && game.tribute" :room="room" :seat="seat" :hand="game.hand"
+        v-else-if="room.phase === 'tribute' && game.tribute" :room="room" :seat="seat" :hand="game.hand"
         :state="game.tribute" :deadline="game.deadline" :busy="busy" @act="act" @panel="panel = $event"
       />
       <GameTable
@@ -63,7 +75,7 @@ watch(playing, () => { panel.value = null; });
       />
     </template>
     <PanelDialog
-      v-if="panel" :panel="panel" :token="token" :seat="seat" :tribute="game.tribute"
+      v-if="panel" :panel="panel" :token="token" :seat="seat" :tribute="game.tribute" :mode="room?.mode"
       :players="game.result?.totals ?? room?.players ?? []" @close="panel = null" @leave="panel = null; leave()"
     />
     <div v-if="!connected" class="notice reconnect" role="status">

@@ -1,0 +1,371 @@
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { io, type Socket } from 'socket.io-client';
+import { createAppServer } from '../server';
+import { RoomChat, type ChatMessage } from '../server/chat';
+import type { HoldemState, TournamentResult } from '../server/holdem';
+import * as rules from '../server/holdemRules';
+
+let server: ReturnType<typeof createAppServer>;
+let url: string;
+const clients: Socket[] = [];
+
+beforeEach(async () => {
+  server = createAppServer({ dbPath: ':memory:' });
+  await new Promise<void>(resolve => server.httpServer.listen(0, '127.0.0.1', resolve));
+  url = 'http://127.0.0.1:' + (server.httpServer.address() as AddressInfo).port;
+});
+
+afterEach(async () => {
+  server.rooms.close();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  for (const socket of clients.splice(0)) socket.disconnect();
+  await new Promise<void>(resolve => server.io.close(() => resolve()));
+  server.database.close();
+});
+
+function once<T>(socket: Socket, event: string): Promise<T> {
+  return new Promise(resolve => socket.once(event, resolve));
+}
+
+async function connect(entry = 'normal') {
+  const socket = io(url, { transports: ['websocket'], forceNew: true, query: { entry } });
+  clients.push(socket);
+  await once(socket, 'connect');
+  return socket;
+}
+
+async function send(socket: Socket, event: string, data: object = {}) {
+  return socket.emitWithAck(event, data);
+}
+
+async function room(n: number, mode = 'holdem', entry = 'normal') {
+  const seats = await Promise.all(Array.from({ length: n }, () => connect(entry)));
+  const session = await send(seats[0], 'room:create', { mode, nickname: '玩家0' });
+  const tokens = [session.playerToken];
+  for (let i = 1; i < n; i++) {
+    const joined = await send(seats[i], 'room:join', { roomId: session.roomId, nickname: '玩家' + i });
+    tokens.push(joined.playerToken);
+  }
+  return { seats, tokens, roomId: session.roomId };
+}
+
+function deck(input: string) {
+  return input.split(' ').map(([r, s]) => ({ r: '456789TJQKA23'.indexOf(r), s: 'dchs'.indexOf(s) }));
+}
+
+function state(socket: Socket) {
+  return once<HoldemState>(socket, 'holdem:state');
+}
+
+async function start(seats: Socket[]) {
+  const updates = seats.map(state);
+  expect(await send(seats[0], 'holdem:start')).toEqual({ ok: true });
+  return Promise.all(updates);
+}
+
+describe('德州扑克 Socket.IO', () => {
+  it('拒绝机器人、单人开赛、非房主、超过六人、中途加入和旧玩法指令', async () => {
+    const host = await connect();
+    const test = await connect('test');
+    for (const socket of [host, test]) {
+      expect((await send(socket, 'room:create', { mode: 'holdem', withBots: true })).ok).toBe(false);
+    }
+    const { roomId } = await send(host, 'room:create', { mode: 'holdem' });
+    for (const event of ['room:add-bot', 'room:ready', 'holdem:start']) {
+      expect((await send(host, event)).ok).toBe(false);
+    }
+    const seats = [host];
+    for (let seat = 1; seat <= 5; seat++) {
+      const client = await connect();
+      seats.push(client);
+      expect(await send(client, 'room:join', { roomId })).toMatchObject({ ok: true, seat });
+    }
+    const other = await connect();
+    expect((await send(other, 'room:join', { roomId })).ok).toBe(false);
+    expect((await send(seats[1], 'holdem:start')).ok).toBe(false);
+    const states = await start(seats);
+    expect(states[0].players).toHaveLength(6);
+    for (const event of ['holdem:start', 'room:ready', 'game:pass', 'game:rematch']) {
+      expect((await send(host, event)).ok).toBe(false);
+    }
+    expect((await send(seats[5], 'room:leave')).ok).toBe(true);
+    expect(await send(other, 'room:join', { roomId })).toMatchObject({ ok: false, error: '对局已开始，无法加入' });
+  });
+
+  it('报文只发本人底牌，非法和过时动作不改变状态，接管恢复翻牌及当前下注', async () => {
+    const { seats, tokens, roomId } = await room(3);
+    const packets: unknown[] = [];
+    seats[0].onAny((event, data) => packets.push([event, data]));
+    const initial = await start(seats);
+    for (const [i, snapshot] of initial.entries()) {
+      expect(snapshot.players.map(p => p.cards.length)).toEqual([0, 1, 2].map(s => s === i ? 2 : 0));
+      expect(snapshot.deadline - snapshot.serverNow).toBeGreaterThan(29_900);
+    }
+    const serialized = JSON.stringify(packets);
+    for (const token of tokens) expect(serialized).not.toContain(token);
+    for (const i of [1, 2]) {
+      for (const card of initial[i].players[i].cards) expect(serialized).not.toContain(JSON.stringify(card));
+    }
+    const first = initial[0];
+    const actor = seats[first.actor!];
+    const payload = { turnId: first.turnId, action: 'raise', amount: 40 };
+    expect((await send(seats[(first.actor! + 1) % 3], 'holdem:action', payload)).ok).toBe(false);
+    for (const invalid of [
+      {}, { ...payload, turnId: 'old' }, { ...payload, amount: 39 }, { ...payload, amount: 1501 },
+      { ...payload, amount: '40' }, { ...payload, action: 'allin' }, { turnId: first.turnId, action: 'check' },
+    ]) expect((await send(actor, 'holdem:action', invalid)).ok).toBe(false);
+    expect(packets.filter(p => (p as string[])[0] === 'holdem:state')).toHaveLength(1);
+    let current = first;
+    for (const action of ['call', 'call', 'check', 'raise']) {
+      const next = state(seats[0]);
+      const data = { turnId: current.turnId, action, amount: action === 'raise' ? 80 : undefined };
+      expect((await send(seats[current.actor!], 'holdem:action', data)).ok).toBe(true);
+      current = await next;
+    }
+    expect(current.board).toHaveLength(3);
+    expect(current.pots).toEqual([140]);
+    const replacement = await connect();
+    const replay = state(replacement);
+    const replaced = once(seats[0], 'room:replaced');
+    expect(await send(replacement, 'room:join', { roomId, playerToken: tokens[0] })).toMatchObject({ reconnected: true, seat: 0 });
+    await replaced;
+    const restored = await replay;
+    expect(restored).toEqual({ ...current, serverNow: restored.serverNow });
+    expect((await send(seats[0], 'holdem:action', { turnId: current.turnId, action: 'fold' })).ok).toBe(false);
+  });
+
+  it('房主与行动者断开仍按 30 秒托管，重连不重置计时，下一手照常扣盲', async () => {
+    const { seats, tokens, roomId } = await room(3);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const initial = await start(seats);
+    const first = initial[0].actor!;
+    const observer = seats.find((_, i) => i !== first && i !== 0)!;
+    const offline = once(observer, 'room:state');
+    seats[first].disconnect();
+    await offline;
+    if (first !== 0) seats[0].disconnect();
+    const next = state(observer);
+    vi.advanceTimersByTime(30_000);
+    const folded = await next;
+    expect(folded.players[first]).toMatchObject({ folded: true, action: 'fold' });
+    vi.advanceTimersByTime(2000);
+    const back = await connect();
+    const replay = state(back);
+    expect(await send(back, 'room:join', { roomId, playerToken: tokens[first] })).toMatchObject({ reconnected: true });
+    const restored = await replay;
+    expect(restored.deadline - restored.serverNow).toBe(28_000);
+    expect(restored.players[first].cards).toEqual(initial[first].players[first].cards);
+    expect(restored.players.filter(p => p.cards.length)).toHaveLength(1);
+    const end = state(back);
+    vi.advanceTimersByTime(28_000);
+    expect((await end).result?.showdown).toBe(false);
+    const nextHand = state(back);
+    vi.advanceTimersByTime(7000);
+    expect(await nextHand).toMatchObject({ handNumber: 2, button: initial[0].smallSeat, pots: [30] });
+  });
+
+  it('三人并列结算只入账一次，战绩区分人数及名次，赛后换人重开重置筹码', async () => {
+    const { roomId, seats, tokens } = await room(3);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.spyOn(rules, 'shuffleDeck').mockReturnValueOnce(deck('Ad Kd Qd Ac Kc Qc 4h 2d 3c 7h 5c 9s 6c Td'));
+    let [current] = await start(seats);
+    for (let i = 0; i < 3; i++) {
+      const update = state(seats[0]);
+      const action = { turnId: current.turnId, action: 'allin' };
+      expect((await send(seats[current.actor!], 'holdem:action', action)).ok).toBe(true);
+      current = await update;
+    }
+    expect(current.players.every(p => p.cards.length === 2)).toBe(true);
+    const over = once<TournamentResult>(seats[0], 'holdem:over');
+    vi.advanceTimersByTime(7000);
+    const final = await over;
+    expect(final.map(p => p.rank)).toEqual([1, 2, 2]);
+    expect(final.map(p => p.scoreChange)).toEqual([4, -2, -2]);
+    expect(server.database.leaderboard().map(p => p.score)).toEqual([4, -2, -2]);
+    const loser = tokens[final[2].seat];
+    const history = await (await fetch(url + '/api/matches', { headers: { Authorization: 'Bearer ' + loser } })).json();
+    expect(history.matches).toMatchObject([{ mode: 'holdem', playerCount: 3, rank: 2, scoreChange: -2, players: final }]);
+    expect(JSON.stringify(history)).not.toContain(loser);
+    expect((await send(seats[1], 'room:leave')).ok).toBe(true);
+    const newcomer = await connect();
+    expect(await send(newcomer, 'room:join', { roomId })).toMatchObject({ ok: true, seat: 1 });
+    const [again] = await start([seats[0], newcomer, seats[2]]);
+    expect(again.handNumber).toBe(1);
+    expect(again.players.map(p => p.chips + p.bet)).toEqual([1500, 1500, 1500]);
+    expect(server.database.listMatches(loser)).toHaveLength(1);
+  });
+
+  it('淘汰后离开再重连，保留名次和观战权，不能行动、补位或看到其他底牌', async () => {
+    const { roomId, seats, tokens } = await room(3);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.spyOn(rules, 'shuffleDeck').mockReturnValueOnce(deck('Kd Ad Qd Kc Ac Qc 4h 2d 3c 7h 5c 9s 6c Td'));
+    let [current] = await start(seats);
+    const out = current.smallSeat;
+    for (const action of ['fold', 'allin', 'call']) {
+      const next = state(seats[out]);
+      expect((await send(seats[current.actor!], 'holdem:action', { turnId: current.turnId, action })).ok).toBe(true);
+      current = await next;
+    }
+    expect(current.players[out].rank).toBe(3);
+    expect((await send(seats[out], 'room:leave')).ok).toBe(true);
+    vi.advanceTimersByTime(7000);
+    const back = await connect();
+    expect((await send(back, 'room:join', { roomId })).ok).toBe(false);
+    const replay = state(back);
+    expect(await send(back, 'room:join', { roomId, playerToken: tokens[out] })).toMatchObject({ reconnected: true, seat: out });
+    const restored = await replay;
+    expect(restored).toMatchObject({ handNumber: 2, actor: current.bigSeat, options: null });
+    expect(restored.players[out]).toMatchObject({ chips: 0, rank: 3 });
+    expect(restored.players.every(p => p.cards.length === 0)).toBe(true);
+    expect((await send(back, 'holdem:action', { turnId: restored.turnId, action: 'fold' })).ok).toBe(false);
+    expect((await send(back, 'chat:send', { text: '好牌！' })).ok).toBe(true);
+  });
+
+  it('所有参赛者均离线仍能一直托管至结束，原有战绩保留，积分只累计一次', async () => {
+    const { seats, tokens } = await room(2);
+    server.database.recordMatch({
+      roomId: '1000', mode: 'dahua', rankings: [0, 1, 2, 3], scoreChanges: [4, 2, -2, -4],
+      players: [...tokens, 'other2', 'other3'].map((token, seat) => ({ seat, nickname: '玩家' + seat, token })),
+    });
+    const old = server.database.listMatches(tokens[0])[0];
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.spyOn(rules, 'shuffleDeck').mockImplementation(() => deck('Kd Ad Kc Ac 4h 2d 3c 7h 5c 9s 6c Td'));
+    await start(seats);
+    for (const socket of seats) expect((await send(socket, 'room:leave')).ok).toBe(true);
+    vi.advanceTimersByTime(2 * 60 * 60_000);
+    const [latest, previous, ...others] = server.database.listMatches(tokens[0]);
+    expect(latest).toMatchObject({ mode: 'holdem', playerCount: 2 });
+    expect(Math.abs(latest.scoreChange)).toBe(2);
+    expect(previous).toEqual(old);
+    expect(others).toEqual([]);
+    expect(server.database.listMatches(tokens[1])[0].scoreChange).toBe(-latest.scoreChange);
+    expect(server.database.leaderboard().find(p => p.nickname === '玩家0')?.score).toBe(4 + latest.scoreChange);
+  });
+
+  it.each(['normal', 'test'])('%s 等待中转交房主，空座不计入新赛，只有正式房入账', async entry => {
+    const { roomId, seats, tokens } = await room(4, 'holdem', entry);
+    const transfer = once(seats[1], 'room:state');
+    expect((await send(seats[0], 'room:leave')).ok).toBe(true);
+    expect(await transfer).toMatchObject({ hostSeat: 1 });
+    const offline = once(seats[1], 'room:state');
+    seats[2].disconnect();
+    await offline;
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.spyOn(rules, 'shuffleDeck').mockReturnValueOnce(deck('Kd Ad Kc Ac 4h 2d 3c 7h 5c 9s 6c Td'));
+    let [current] = await start([seats[1], seats[3]]);
+    expect(current.players.map(p => p.seat)).toEqual([1, 3]);
+    const back = await connect(entry);
+    expect((await send(back, 'room:join', { roomId, playerToken: tokens[2] })).ok).toBe(false);
+    for (const action of ['allin', 'call']) {
+      const next = state(seats[1]);
+      expect((await send(seats[current.actor!], 'holdem:action', { turnId: current.turnId, action })).ok).toBe(true);
+      current = await next;
+    }
+    const over = once<TournamentResult>(seats[1], 'holdem:over');
+    vi.advanceTimersByTime(7000);
+    const results = await over;
+    expect(results.map(p => p.scoreChange)).toEqual([2, -2]);
+    for (const row of results) {
+      const records = server.database.listMatches(tokens[row.seat]);
+      if (entry === 'test') expect(records).toEqual([]);
+      else expect(records).toMatchObject([{ playerCount: 2, rank: row.rank, scoreChange: row.scoreChange }]);
+    }
+    expect(server.database.leaderboard().map(p => p.score))
+      .toEqual(entry === 'test' ? [0, 0, 0, 0] : [2, 0, 0, -2]);
+    const replay = once(back, 'holdem:over');
+    expect((await send(back, 'room:join', { roomId, playerToken: tokens[1] })).ok).toBe(true);
+    expect(await replay).toEqual(results);
+  });
+});
+
+describe('房间聊天', () => {
+  it.each(['dahua', 'dapengyou', 'tribute', 'holdem'])('%s 仅本房真人收发，服务端署名，入房重放', async mode => {
+    const { roomId, seats } = await room(2, mode);
+    const outsider = await connect();
+    const leaks: ChatMessage[] = [];
+    outsider.on('chat:message', msg => leaks.push(msg));
+    expect((await send(outsider, 'chat:send', { roomId, text: '外来消息' })).ok).toBe(false);
+    expect((await send(outsider, 'room:create')).ok).toBe(true);
+    expect((await send(outsider, 'chat:send', { roomId, text: '跨房消息' })).ok).toBe(false);
+
+    const text = '<img src=x onerror=alert(1)> & 👋';
+    const received = once<ChatMessage>(seats[1], 'chat:message');
+    expect((await send(seats[0], 'chat:send', { text, nickname: '冒名', seat: 1 })).ok).toBe(true);
+    const message = await received;
+    expect(message).toEqual({ id: 1, seat: 0, nickname: '玩家0', text, time: expect.any(Number) });
+    const joiner = await connect();
+    const history = once(joiner, 'chat:history');
+    expect((await send(joiner, 'room:join', { roomId })).ok).toBe(true);
+    expect(await history).toEqual([message]);
+    expect(leaks).toEqual([]);
+    expect((await send(joiner, 'room:leave')).ok).toBe(true);
+    expect((await send(joiner, 'chat:send', { text: '离开' })).ok).toBe(false);
+  });
+
+  it('拒绝空白、非文本、超长与超频消息，接管连接不重置限流，超限消息不回放', async () => {
+    const { roomId, seats, tokens } = await room(2);
+    const received: string[] = [];
+    seats[1].on('chat:message', msg => received.push(msg.text));
+    for (const text of ['', '  ', null, {}, '字'.repeat(81), '😂'.repeat(81)]) {
+      expect((await send(seats[0], 'chat:send', { text })).ok).toBe(false);
+    }
+    const allowed = ['😂'.repeat(80), '快点儿', '好牌', '👍'];
+    for (const text of allowed) expect((await send(seats[0], 'chat:send', { text })).ok).toBe(true);
+    expect((await send(seats[0], 'chat:send', { text: '刷屏' })).ok).toBe(false);
+    const back = await connect();
+    const history = once<ChatMessage[]>(back, 'chat:history');
+    const replaced = once(seats[0], 'room:replaced');
+    await send(back, 'room:join', { roomId, playerToken: tokens[0] });
+    await replaced;
+    const leaks: ChatMessage[] = [];
+    seats[0].on('chat:message', msg => leaks.push(msg));
+    expect((await history).map(m => m.text)).toEqual(allowed);
+    expect((await send(back, 'chat:send', { text: '再刷' })).ok).toBe(false);
+    expect((await send(seats[0], 'chat:send', { text: '旧页' })).ok).toBe(false);
+    expect((await send(seats[1], 'chat:send', { text: '换我了' })).ok).toBe(true);
+    expect(received).toEqual([...allowed, '换我了']);
+    expect(leaks).toEqual([]);
+  });
+
+  it('房间关闭后，即使复用同一房号也无法读回旧消息', async () => {
+    const socket = await connect();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const first = await send(socket, 'room:create', { mode: 'holdem' });
+    expect((await send(socket, 'chat:send', { text: '旧房间' })).ok).toBe(true);
+    expect((await send(socket, 'room:leave')).ok).toBe(true);
+    const history = once(socket, 'chat:history');
+    const second = await send(socket, 'room:create', { mode: 'dahua' });
+    expect(second.roomId).toBe(first.roomId);
+    expect(await history).toEqual([]);
+  });
+
+  it('历史仅保留本房最近 60 条，5 秒滑动窗口到期恢复发送', () => {
+    const chat = new RoomChat();
+    const sender = { seat: 1, token: 'a', nickname: '甲' };
+    for (let i = 0; i < 64; i++) chat.send(sender, String(i), Math.floor(i / 4) * 5000);
+    expect(chat.messages).toHaveLength(60);
+    expect(chat.messages[0].id).toBe(5);
+    expect(chat.messages[59].id).toBe(64);
+    expect(JSON.stringify(chat.messages)).not.toContain('token');
+    expect(new RoomChat().messages).toEqual([]);
+  });
+
+  it('比赛期间收发不改变轮次与行动截止时间，离开后不再收到消息', async () => {
+    const { roomId, tokens, seats } = await room(2);
+    const [initial] = await start(seats);
+    const leaks: ChatMessage[] = [];
+    seats[0].on('chat:message', msg => leaks.push(msg));
+    await send(seats[0], 'room:leave');
+    const text = '等你回来';
+    expect((await send(seats[1], 'chat:send', { roomId, text })).ok).toBe(true);
+    const back = await connect();
+    const history = once<ChatMessage[]>(back, 'chat:history');
+    const replay = state(back);
+    await send(back, 'room:join', { roomId, playerToken: tokens[0] });
+    expect((await history).map(m => m.text)).toEqual([text]);
+    expect(await replay).toMatchObject({ deadline: initial.deadline, turnId: initial.turnId });
+    expect(leaks).toEqual([]);
+  });
+});

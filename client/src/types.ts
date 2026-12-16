@@ -1,6 +1,7 @@
+import type { RoomMode } from '../../server/game';
 import type { TributePlan, TributeState } from '../../server/tribute';
 
-export type GameMode = 'dahua' | 'dapengyou' | 'tribute';
+export type GameMode = RoomMode;
 
 export interface Card {
   r: number;
@@ -81,6 +82,7 @@ export interface MatchHistory {
   id: number;
   roomId: string;
   mode: GameMode;
+  playerCount?: number;
   createdAt: string;
   rank: number | null;
   scoreChange: number;

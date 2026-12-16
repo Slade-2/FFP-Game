@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import type { GameMode } from './game';
+import type { RoomMode } from './game';
 
 export interface StoredPlayer {
   token: string;
@@ -12,11 +12,12 @@ export interface StoredPlayer {
 export interface MatchPlayer extends Pick<StoredPlayer, 'token' | 'nickname'> {
   score?: number;
   seat: number;
+  rank?: number;
 }
 
 export interface MatchRecord {
   roomId: string;
-  mode: GameMode;
+  mode: RoomMode;
   rankings: number[];
   scoreChanges: number[];
   players: MatchPlayer[];
@@ -32,7 +33,8 @@ export interface MatchHistoryDetailPlayer {
 export interface MatchHistoryRecord {
   id: number;
   roomId: string;
-  mode: GameMode;
+  mode: RoomMode;
+  playerCount?: number;
   createdAt: string;
   rank: number | null;
   scoreChange: number;
@@ -50,7 +52,7 @@ interface PlayerRow {
 interface MatchRow {
   id: number;
   room_id: string;
-  mode: GameMode;
+  mode: RoomMode;
   rankings_json: string;
   score_changes_json: string;
   players_json: string;
@@ -167,19 +169,23 @@ export class GameDatabase {
         if (!own) {
           continue;
         }
+        // 德州同手淘汰可能并列，不能用排序数组的下标还原真实名次。
+        const rankOf = (player: MatchPlayer) => row.mode === 'holdem'
+          ? player.rank ?? null : rankings.indexOf(player.seat) + 1 || null;
         records.push({
           id: row.id,
           roomId: row.room_id,
           mode: row.mode,
           createdAt: row.created_at,
-          rank: rankings.indexOf(own.seat) + 1 || null,
+          ...(row.mode === 'holdem' ? { playerCount: players.length } : {}),
+          rank: rankOf(own),
           scoreChange: scoreChanges[own.seat] ?? 0,
           rankings,
           scoreChanges,
           players: players.map((player) => ({
             seat: player.seat,
             nickname: player.nickname,
-            rank: rankings.indexOf(player.seat) + 1 || null,
+            rank: rankOf(player),
             scoreChange: scoreChanges[player.seat] ?? 0,
           })),
         });

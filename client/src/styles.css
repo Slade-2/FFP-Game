@@ -166,16 +166,17 @@ li { list-style: none; }
 .input-wrap input { width: 100%; height: 100%; background: none; outline: 0; padding: 0; font-size: 16px; }
 input::placeholder { color: #807c70; }
 .modes { margin: var(--gap) 0; }
-.mode-picker { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+.mode-picker { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
 .mode-picker button {
-  min-height: 83px;
+  min-height: 104px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: #fffdf5;
   position: relative;
   overflow: hidden;
-  text-align: left;
-  gap: 8px;
+  text-align: center;
+  flex-direction: column;
+  gap: 6px;
 }
 .mode-picker strong { font-size: 18px; line-height: 1.5; }
 .mode-picker small { white-space: nowrap; display: block; font-size: 13px; color: var(--muted); }
@@ -250,7 +251,8 @@ input::placeholder { color: #807c70; }
 }
 .room-top { justify-content: center; height: 32px; position: relative; color: var(--muted); font-size: 14px; }
 .room-top .back { position: absolute; left: -8px; width: 44px; height: 44px; color: var(--ink); }
-.room-panel h1 { font: 34px var(--brush); margin-top: 8px; }
+.room-panel .room-top .chat-toggle { position: absolute; right: 0; color: var(--ink); }
+.room-panel h1 { font: 34px var(--brush); margin: 8px auto 0; width: max-content; }
 .room-panel h1 b { font: bold 39px Georgia, serif; letter-spacing: .08em; }
 .copy, .guests button, .detail-back { min-height: 42px; font-weight: 600; font-size: 14px; color: #146552; }
 .share { width: 100%; background: white; padding: 6px; }
@@ -269,6 +271,12 @@ input::placeholder { color: #807c70; }
 .cat-1 { background-position: 100% 0; }
 .cat-2 { background-position: 0 100%; }
 .cat-3 { background-position: 100% 100%; }
+.cat-4 { background-position: 100% 0; filter: hue-rotate(95deg); }
+.cat-5 { background-position: 0 100%; filter: hue-rotate(-55deg); }
+.tournament .guests li { min-height: clamp(41px, 5.3dvh, 55px); }
+.tournament p { font-size: 13px; }
+.tournament .portrait, .tournament .unoccupied { width: 32px; }
+.tournament .guests .unoccupied + span { margin-left: 0; }
 .guests span, .room-panel p { color: var(--muted); font-size: 14px; }
 .guests .me, .guests .ready { color: #116348; font-weight: 650; }
 .guests button, .guests li > :last-child { margin-left: auto; flex: none; }
@@ -290,6 +298,8 @@ input::placeholder { color: #807c70; }
   gap: 12px;
   font-size: 14px;
 }
+.notice:not(.reconnect) { pointer-events: none; }
+.app-shell:has(.notice) .chat-preview { visibility: hidden; }
 .reconnect { animation: reveal .2s .8s backwards; }
 .reconnect button { color: var(--gold); }
 .fade-enter-active, .fade-leave-active { transition: opacity .18s; }
@@ -322,6 +332,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .modal p { font-size: 15px; color: #494839; line-height: 1.75; }
 .instructions h3 { font-size: 17px; margin: 16px 0 5px; }
 .instructions p + p { margin-top: 10px; }
+.holdem-rules summary { font-size: 17px; font-weight: 650; color: #12604b; cursor: pointer; padding-block: 8px; }
 .confirm div { display: flex; gap: 16px; margin-top: 24px; }
 .confirm div button { flex: 1; min-height: 44px; font-size: 15px; font-weight: 600; }
 .empty { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 30px 0; }
@@ -469,6 +480,10 @@ body:has(dialog[open]) { overflow: hidden; }
   .room-panel p { margin-top: 7px; }
 }
 .entry-panel { container-type: inline-size; }
+.mode-picker .poker strong { font-size: clamp(12px, 4.6cqw, 17px); white-space: nowrap; }
+@media (max-height: 690px) {
+  .mode-picker .poker .picked { width: 15px; height: 15px; padding: 2px; }
+}
 @container (max-width: 330px) {
   .mode-picker .mini-deck { width: 26px; }
   .mode-picker .mini-deck i { width: 19px; height: 28px; font-size: 16px; line-height: 26px; }
@@ -479,6 +494,48 @@ body:has(dialog[open]) { overflow: hidden; }
 }
 @container (max-width: 270px) {
   .mode-picker .mini-deck { display: none; }
+}
+@media (max-height: 635px) and (orientation: landscape) {
+  .room-top { padding-right: 43px; }
+  .room-panel h1 { width: max-content; margin: -30px 0 0 37px; }
+  .room-top .chat-toggle { width: 32px; }
+  .tournament .guests { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 10px; }
+  .tournament .guests li { gap: 4px; font-size: 13px; }
+  .tournament .guests span { font-size: 12px; }
+  .tournament .portrait, .tournament .unoccupied { width: 24px; }
+  .mode-picker .mini-deck { display: none; }
+}
+@media (max-height: 635px) and (orientation: landscape) and (max-width: 690px) {
+  .room-panel h1 { font-size: 0; line-height: 0; }
+  .room-panel h1 b { display: inline-block; font-size: 23px; line-height: 30px; }
+}
+@media (orientation: portrait) and (max-width: 820px) and (min-height: 691px) {
+  .waiting:has(.tournament) .artwork { height: clamp(65px, calc(100dvh - 702px - var(--top) - var(--bottom)), 350px); }
+  .waiting:has(.tournament) .artwork img { height: 171%; }
+}
+@media (max-height: 690px) and (orientation: portrait) {
+  .waiting:has(.tournament) .artwork { height: clamp(36px, calc(100dvh - 550px), 123px); }
+  .tournament p { font-size: 11px; margin-top: 12px; }
+  .mode-picker .mini-deck { display: none; }
+  .tournament .guests li { min-height: 36px; }
+  .tournament .portrait, .tournament .unoccupied { width: 27px; }
+}
+@media (max-height: 560px) and (orientation: portrait) {
+  .lobby .artwork { display: none; }
+  .room-panel .guests li { min-height: 32px; }
+  .room-panel .guests button, .room-panel .copy { min-height: 32px; }
+  .room-panel .portrait, .room-panel .unoccupied { width: 24px; }
+  .room-panel p { margin-top: 10px; }
+  .room-panel .guests { margin-bottom: 9px; }
+}
+@media (min-height: 691px) and (max-height: 735px) {
+  .lobby .desk { margin-bottom: 23px; }
+}
+@media (min-height: 691px) and (max-width: 1040px) {
+  .mode-picker button { min-height: 94px; }
+}
+@media (max-width: 369px) {
+  .mode-picker button { padding-right: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

@@ -40,12 +40,12 @@
   font-size: 14px;
   font-weight: 600;
 }
-.game-screen .game-header:not(:has(.called-card)) .rules-button { margin-left: auto; }
+.game-screen .game-header:not(:has(.called-card)) .chat-toggle { margin-left: auto; }
 .room-code { color: #d5dfce; font-variant-numeric: tabular-nums; }
 .called-card { gap: 8px; min-width: 0; white-space: nowrap; color: #f9deb0; margin-left: auto; animation: reveal .3s; }
 .called-card .truncate { max-width: 16vw; }
 .called-card .face { --w: 29px; }
-.game-header > :nth-last-child(2):not(.called-card) { margin-right: auto; }
+.game-header > .chat-toggle { color: var(--gold); }
 
 .table-container {
   display: grid;
@@ -566,9 +566,17 @@
 }
 @media (max-width: 440px) {
   .game-header:has(.called-card) .room-code { display: none; }
+  .game-header:has(.review-button) .called-card .truncate { display: none; }
+}
+@media (orientation: landscape) and (max-height: 620px) {
+  .game-screen:has(.chat-toggle[aria-expanded=true]) .call-panel { justify-self: start; width: min(56%, 460px); }
+}
+@media (orientation: portrait) {
+  .game-screen:has(.chat-toggle[aria-expanded=true]) .call-panel { align-self: end; }
 }
 @media (max-height: 540px) and (max-width: 800px) and (orientation: landscape) {
   .game-header:has(.variant) .room-code { display: none; }
+  .called-card .truncate { max-width: 9vw; }
 }
 .face.compact {
   font-size: clamp(13px, calc(.5 * var(--w)), 21px);

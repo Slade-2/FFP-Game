@@ -11,6 +11,7 @@ import { scoreDahua, scoreDapengyou, scoreSolo } from './scoring';
 import { planTribute, TributeExchange, type TributeAction, type TributePlan } from './tribute';
 
 export type GameMode = 'dahua' | 'dapengyou' | 'tribute';
+export type RoomMode = GameMode | 'holdem';
 export type GamePhase = 'tribute' | 'calling' | 'playing' | 'over';
 
 export interface GamePlayer {

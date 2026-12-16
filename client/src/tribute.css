@@ -198,3 +198,7 @@
   .hand-grid { --w: min(4.7cqw, 8.8dvh); }
   .trade-card[aria-pressed=true] { transform: translateY(-5px); }
 }
+@media (max-width: 390px) {
+  .stage-nav svg { display: none; }
+  .stage-nav b { white-space: nowrap; padding-inline: 5px; }
+}

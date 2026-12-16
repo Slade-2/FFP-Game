@@ -7,6 +7,7 @@ import CardView from './CardView.vue';
 import PlayerSeat from './PlayerSeat.vue';
 import CallPanel from './CallPanel.vue';
 import Countdown from './Countdown.vue';
+import RoomChat from './RoomChat.vue';
 
 const props = defineProps<{ room: RoomState; game: GameState; seat: number; busy: boolean }>();
 const emit = defineEmits<{
@@ -122,6 +123,7 @@ onUnmounted(cancelDrag);
         <span class="truncate">{{ name(game.call.callerSeat) }}</span>叫
         <CardView :card="game.call" />
       </div>
+      <RoomChat :key="String(game.calling)" :seat="seat" />
       <button class="rules-button" aria-label="玩法说明" @click="emit('panel', 'rules')"><BookOpen :size="20" /></button>
     </header>
     <div class="table-container" :class="{ calling: game.calling }">
@@ -158,10 +160,10 @@ onUnmounted(cancelDrag);
           <img src="/mark.svg" alt="" /><span>{{ room.mode === 'dahua' ? '打花' : '打朋友' }}</span>
         </div>
       </section>
-      <section v-if="last" class="controls">
+      <section v-if="last" class="controls" data-chat-stop>
         <button class="settle" @click="emit('settle')">查看结算<ChevronRight :size="17" /></button>
       </section>
-      <section v-else class="controls" :class="{ active: mine }">
+      <section v-else class="controls" data-chat-stop :class="{ active: mine }">
         <div class="turn-note" role="status">
           <Timer v-if="mine" :size="17" />
           <span class="truncate">{{ status }}</span>
@@ -181,7 +183,7 @@ onUnmounted(cancelDrag);
         </button>
       </section>
       <CallPanel
-        v-if="game.calling" :hand="game.hand" :deadline="game.deadline" :busy="busy"
+        v-if="game.calling" data-chat-avoid :hand="game.hand" :deadline="game.deadline" :busy="busy"
         @call="emit('act', 'game:call', $event)"
       />
     </div>

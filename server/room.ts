@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Server, Socket } from 'socket.io';
 import { BotBrain } from './bot';
+import { RoomChat } from './chat';
 import type { GameDatabase } from './db';
-import { GameEngine, type GameMode, type GamePlayer } from './game';
+import { GameEngine, type RoomMode, type GamePlayer } from './game';
+import { HoldemTournament, type TournamentResult } from './holdem';
+import type { HoldemAction } from './holdemHand';
+import { SEAT_COUNT } from './holdemRules';
 import { findSmallestWinningPlay, type Card } from './rules';
 import type { TributeAction, TributePlan, TributeState } from './tribute';
 
@@ -18,6 +22,7 @@ interface RoomMember {
   disconnectedAt?: number;
   score: number;
   isBot: boolean;
+  holdemResult?: TournamentResult;
 }
 
 interface CreateRoomResult {
@@ -49,15 +54,17 @@ function randomCall(): Card {
 
 export class Room {
   readonly id: string;
-  readonly mode: GameMode;
+  readonly mode: RoomMode;
   readonly kind: RoomKind;
 
   private readonly io: Server;
   private readonly database: GameDatabase;
   private readonly options: RoomOptions;
   private readonly members = new Map<number, RoomMember>();
+  private readonly chat = new RoomChat();
   private readonly botBrains = new Map<number, BotBrain>();
   private game: GameEngine | null = null;
+  private holdem: HoldemTournament | null = null;
   private actionTimer: NodeJS.Timeout | null = null;
   private actionDeadline: Record<string, unknown> | null = null;
   private tableActive = false;
@@ -83,7 +90,7 @@ export class Room {
     io: Server,
     database: GameDatabase,
     id: string,
-    mode: GameMode,
+    mode: RoomMode,
     kind: RoomKind,
     options: RoomOptions,
   ) {
@@ -116,7 +123,7 @@ export class Room {
         }
       }
       reconnecting.disconnectedAt = undefined;
-      reconnecting.nickname = nickname || reconnecting.nickname;
+      if (!this.holdem) reconnecting.nickname = nickname || reconnecting.nickname;
       reconnecting.socketId = socket.id;
       reconnecting.connected = true;
       reconnecting.score = this.database.getOrCreatePlayer(
@@ -131,15 +138,16 @@ export class Room {
       };
     }
 
-    if (this.game) {
+    if (this.game || this.holdem) {
       throw new Error('对局已开始，无法加入');
     }
-    if (this.members.size >= 4) {
+    const capacity = this.mode === 'holdem' ? SEAT_COUNT : 4;
+    if (this.members.size >= capacity) {
       throw new Error('房间已满');
     }
 
     const usedSeats = new Set(this.members.keys());
-    const seat = [0, 1, 2, 3].find((candidate) => !usedSeats.has(candidate));
+    const seat = Array.from({ length: capacity }, (_, i) => i).find(candidate => !usedSeats.has(candidate));
     if (seat === undefined) {
       throw new Error('没有可用座位');
     }
@@ -170,6 +178,7 @@ export class Room {
   }
 
   addBot(nickname: string): number {
+    if (this.mode === 'holdem') throw new Error('德州扑克仅限真人');
     if (this.game) {
       throw new Error('对局已开始，无法加入机器人');
     }
@@ -205,6 +214,9 @@ export class Room {
     member.socketId = socket.id;
     member.connected = true;
     this.broadcastState();
+    socket.emit('chat:history', this.chat.messages);
+    if (this.holdem) socket.emit('holdem:state', this.holdem.snapshot(seat, Date.now()));
+    if (member.holdemResult) socket.emit('holdem:over', member.holdemResult);
     if (this.game) {
       socket.emit('game:deal', { cards: this.game.getHand(seat) });
       const tribute = this.game.tribute;
@@ -237,7 +249,14 @@ export class Room {
     }
   }
 
+  sendChat(seat: number, text: unknown) {
+    const sender = this.memberAt(seat);
+    if (!sender.connected || sender.isBot) throw new Error('无法发送消息');
+    this.io.to(this.id).emit('chat:message', this.chat.send(sender, text, Date.now()));
+  }
+
   setReady(seat: number, ready?: boolean): void {
+    if (this.mode === 'holdem') throw new Error('德州扑克由房主开始比赛');
     const member = this.memberAt(seat);
     if (this.game) throw new Error('对局已开始');
     if (ready !== undefined && typeof ready !== 'boolean') throw new Error('准备状态无效');
@@ -297,7 +316,7 @@ export class Room {
   leave(seat: number): void {
     const member = this.memberAt(seat);
     const gamePhase = this.game?.phase;
-    if (gamePhase && gamePhase !== 'over') {
+    if (this.holdem || (gamePhase && gamePhase !== 'over')) {
       member.connected = false;
       member.socketId = '';
       member.disconnectedAt = Date.now();
@@ -328,7 +347,7 @@ export class Room {
 
   // 对局中保留座位和托管。等待和结算阶段给掉线玩家留出重连时间。
   releaseIdleSeats(cutoff: number): boolean {
-    if (this.game && this.game.phase !== 'over') return false;
+    if (this.holdem || (this.game && this.game.phase !== 'over')) return false;
     let changed = false;
     let hasHuman = false;
     for (const member of this.members.values()) {
@@ -361,8 +380,69 @@ export class Room {
     this.botBrains.clear();
   }
 
+  private get hostSeat(): number {
+    if (this.mode !== 'holdem') return 0;
+    // 等待阶段由最早入座的在线玩家主持。赛中离线不会改变名单或打断计时。
+    return [...this.members.values()].find(p => this.holdem || p.connected)?.seat ?? 0;
+  }
+
+  startHoldem(seat: number) {
+    if (this.mode !== 'holdem' || this.holdem) throw new Error('当前不能开赛');
+    if (seat !== this.hostSeat) throw new Error('仅房主可以开始比赛');
+    const online = [...this.members.values()].filter(p => p.connected);
+    if (online.length < 2) throw new Error('至少需要两名在线玩家');
+    for (const member of this.members.values()) {
+      if (!member.connected) this.members.delete(member.seat);
+      delete member.holdemResult;
+    }
+    const entrants = online.map(({ seat, nickname }) => ({ seat, nickname })).sort((a, b) => a.seat - b.seat);
+    this.holdem = new HoldemTournament(entrants, Date.now());
+    this.broadcastState();
+    this.updateHoldem();
+  }
+
+  actHoldem(seat: number, turnId: string, action: HoldemAction, amount?: number) {
+    if (!this.holdem) throw new Error('比赛尚未开始');
+    this.holdem.act(seat, turnId, action, amount, Date.now());
+    this.updateHoldem();
+  }
+
+  private updateHoldem() {
+    const game = this.holdem!;
+    this.clearActionTimer();
+    const now = Date.now();
+    for (const member of this.members.values()) {
+      if (member.connected) this.io.to(member.socketId).emit('holdem:state', game.snapshot(member.seat, now));
+    }
+    this.actionTimer = setTimeout(() => {
+      if (this.holdem !== game) return;
+      const result = game.tick(Date.now());
+      if (result) this.finishHoldem(result);
+      else this.updateHoldem();
+    }, Math.max(0, game.deadline - Date.now()));
+  }
+
+  private finishHoldem(result: TournamentResult) {
+    this.clearActionTimer();
+    if (this.kind !== 'test') {
+      const scoreChanges = Array<number>(Math.max(...result.map(p => p.seat)) + 1).fill(0);
+      for (const row of result) scoreChanges[row.seat] = row.scoreChange;
+      const totals = this.database.recordMatch({
+        roomId: this.id, mode: 'holdem', rankings: result.map(p => p.seat), scoreChanges,
+        players: result.map(({ seat, nickname, rank }) => ({
+          seat, nickname, rank, token: this.memberAt(seat).token,
+        })),
+      });
+      for (const [i, row] of result.entries()) this.memberAt(row.seat).score = totals[i].score;
+    }
+    this.holdem = null;
+    for (const member of this.members.values()) member.holdemResult = result;
+    this.io.to(this.id).emit('holdem:over', result);
+    this.broadcastState();
+  }
+
   private startGame(plan?: TributePlan | null): void {
-    if (this.game) {
+    if (this.game || this.mode === 'holdem') {
       return;
     }
 
@@ -777,8 +857,8 @@ export class Room {
       mode: this.mode,
       kind: this.kind,
       testing: this.kind === 'test',
-      hostSeat: 0,
-      phase: this.game?.phase ?? 'waiting',
+      hostSeat: this.hostSeat,
+      phase: this.holdem ? 'playing' : this.game?.phase ?? 'waiting',
       players: [...this.members.values()]
         .sort((a, b) => a.seat - b.seat)
         .map((member) => ({
@@ -834,7 +914,7 @@ export class RoomManager {
   createRoom(
     socket: Socket,
     nickname: string,
-    mode: GameMode,
+    mode: RoomMode,
     playerToken?: string,
     roomOptions: { kind: RoomKind; withBots: boolean } = {
       kind: 'normal',
@@ -842,7 +922,8 @@ export class RoomManager {
     },
   ): CreateRoomResult {
     if (socket.data.roomId) throw new Error('请先退出当前房间');
-    if (mode !== 'dahua' && mode !== 'dapengyou' && mode !== 'tribute') throw new Error('玩法无效');
+    if (mode !== 'dahua' && mode !== 'dapengyou' && mode !== 'tribute' && mode !== 'holdem') throw new Error('玩法无效');
+    if (mode === 'holdem' && roomOptions.withBots) throw new Error('德州扑克仅限真人');
     const roomId = this.generateRoomId();
     const room = new Room(
       this.io,
@@ -853,7 +934,7 @@ export class RoomManager {
       this.options,
     );
     const result = room.addMember(socket, nickname, playerToken);
-    if (roomOptions.withBots) {
+    if (roomOptions.kind === 'test' && roomOptions.withBots) {
       for (let index = 1; index <= 3; index += 1) {
         room.addBot(`机器人${index}`);
       }
@@ -889,6 +970,22 @@ export class RoomManager {
   setReady(socket: Socket, ready?: boolean): void {
     const { room, seat } = this.resolve(socket);
     room.setReady(seat, ready);
+  }
+
+  sendChat(socket: Socket, text: unknown, roomId?: string) {
+    const { room, seat } = this.resolve(socket);
+    if (roomId !== undefined && room.id !== roomId) throw new Error('房间不匹配');
+    room.sendChat(seat, text);
+  }
+
+  startHoldem(socket: Socket) {
+    const { room, seat } = this.resolve(socket);
+    room.startHoldem(seat);
+  }
+
+  actHoldem(socket: Socket, turnId: string, action: HoldemAction, amount?: number) {
+    const { room, seat } = this.resolve(socket);
+    room.actHoldem(seat, turnId, action, amount);
   }
 
   play(socket: Socket, cards: Card[]): void {

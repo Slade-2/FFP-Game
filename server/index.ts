@@ -3,7 +3,8 @@ import path from 'node:path';
 import express from 'express';
 import { Server } from 'socket.io';
 import { GameDatabase } from './db';
-import type { GameMode } from './game';
+import type { RoomMode } from './game';
+import type { HoldemAction } from './holdemHand';
 import { RoomManager, type RoomKind } from './room';
 import type { Card } from './rules';
 import type { TributeAction } from './tribute';
@@ -12,7 +13,7 @@ type Ack = (response: Record<string, unknown>) => void;
 
 interface RoomCreatePayload {
   nickname?: string;
-  mode?: GameMode;
+  mode?: RoomMode;
   playerToken?: string;
   withBots?: boolean;
 }
@@ -116,7 +117,7 @@ export function createAppServer(options: AppServerOptions = {}) {
           ok: true,
           ...rooms.createRoom(socket, nickname, mode, payload.playerToken, {
             kind: entry,
-            withBots: entry === 'test' && payload.withBots === true,
+            withBots: payload.withBots === true,
           }),
         };
       });
@@ -140,9 +141,31 @@ export function createAppServer(options: AppServerOptions = {}) {
       });
     });
 
+    socket.on('chat:send', (payload: { text?: unknown; roomId?: string }, ack?: Ack) => {
+      handleAction(ack, () => {
+        rooms.sendChat(socket, payload?.text, payload?.roomId);
+        return { ok: true };
+      });
+    });
+
     socket.on('room:ready', (payload: { ready?: boolean } = {}, ack?: Ack) => {
       handleAction(ack, () => {
         rooms.setReady(socket, payload.ready);
+        return { ok: true };
+      });
+    });
+
+    socket.on('holdem:start', (_payload: unknown, ack?: Ack) => {
+      handleAction(ack, () => {
+        rooms.startHoldem(socket);
+        return { ok: true };
+      });
+    });
+
+    socket.on('holdem:action', (payload: { turnId: string; action: HoldemAction; amount?: number }, ack?: Ack) => {
+      handleAction(ack, () => {
+        if (typeof payload?.turnId !== 'string') throw new Error('行动编号无效');
+        rooms.actHoldem(socket, payload.turnId, payload.action, payload.amount);
         return { ok: true };
       });
     });

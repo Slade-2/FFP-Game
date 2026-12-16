@@ -1,4 +1,6 @@
-import { onMounted, onUnmounted, ref, shallowReactive, shallowRef } from 'vue';
+import { onMounted, onUnmounted, provide, ref, shallowReactive, shallowRef, type InjectionKey } from 'vue';
+import { CHAT_HISTORY, type ChatMessage } from '../../server/chat';
+import type { HoldemState, TournamentResult } from '../../server/holdem';
 import { cardKey, sortCards } from './cards';
 import { entry, socket } from './socket';
 import type { Card, GameMode, GameOver, GameState, RematchState, RoomState, TablePlay, Team, Turn } from './types';
@@ -9,6 +11,14 @@ interface Session {
   playerToken: string;
 }
 type Reply = ({ ok: true } & Partial<Session>) | { ok: false; error: string; transient?: boolean };
+
+export const chatKey: InjectionKey<{
+  messages: ChatMessage[];
+  unread: number;
+  open: boolean;
+  preview: ChatMessage | null;
+  send: (text: string) => Promise<boolean>;
+}> = Symbol('room-chat');
 
 function emptyGame(): GameState {
   return {
@@ -27,10 +37,17 @@ export function useGame() {
   const room = shallowRef<RoomState | null>(null);
   const seat = ref<number | null>(null);
   const game = shallowReactive(emptyGame());
+  const holdem = shallowRef<HoldemState | null>(null);
+  const standings = shallowRef<TournamentResult | null>(null);
+  const chat = shallowReactive({
+    messages: [] as ChatMessage[], unread: 0, open: false, preview: null as ChatMessage | null, send: sendChat,
+  });
+  provide(chatKey, chat);
   const connected = ref(false);
   const pending = ref(false);
   const toast = ref('');
   let toastTimer: number;
+  let previewTimer: number;
   let restoreTimer: number;
   let connection = 0;
 
@@ -49,11 +66,24 @@ export function useGame() {
     }
   }
 
+  // 聊天不占用游戏操作锁，即使聊天应答较慢，也可继续出牌或下注。
+  async function sendChat(text: string) {
+    const roomId = room.value?.roomId;
+    if (!roomId) return false;
+    const reply = await request('chat:send', { roomId, text });
+    if (!reply.ok) notify(reply.error);
+    return reply.ok;
+  }
+
   function resetRoom() {
     window.clearTimeout(restoreTimer);
     resumeId = null;
     seat.value = null;
     room.value = null;
+    holdem.value = null;
+    standings.value = null;
+    window.clearTimeout(previewTimer);
+    Object.assign(chat, { messages: [], unread: 0, open: false, preview: null });
     pending.value = false;
     Object.assign(game, emptyGame());
     history.replaceState(null, '', location.pathname);
@@ -141,6 +171,30 @@ export function useGame() {
       notify('你已在其他页面进入该房间');
     });
     socket.on('room:state', (state: RoomState) => { room.value = state; });
+    socket.on('chat:history', (messages: ChatMessage[]) => {
+      const last = chat.messages.at(-1)?.id ?? 0;
+      if (!chat.open && seat.value !== null) {
+        chat.unread += messages.filter(m => m.id > last && m.seat !== seat.value).length;
+      }
+      chat.messages = messages;
+    });
+    socket.on('chat:message', (message: ChatMessage) => {
+      chat.messages = [...chat.messages, message].slice(-CHAT_HISTORY);
+      if (chat.open) return;
+      if (message.seat !== seat.value) chat.unread++;
+      chat.preview = message;
+      window.clearTimeout(previewTimer);
+      previewTimer = window.setTimeout(() => { chat.preview = null; }, 3800);
+    });
+    socket.on('holdem:state', (state: HoldemState) => {
+      const offset = Date.now() - state.serverNow;
+      standings.value = null;
+      holdem.value = { ...state, deadline: state.deadline + offset, nextAt: state.nextAt + offset };
+    });
+    socket.on('holdem:over', (result: TournamentResult) => {
+      holdem.value = null;
+      standings.value = result;
+    });
     // 服务端在 join 的应答前重放发牌和回合。先接收快照，不能依赖此时的本地座位。
     socket.on('game:deal', ({ cards }: { cards: Card[] }) => {
       Object.assign(game, emptyGame(), { hand: sortCards(cards) });
@@ -207,6 +261,7 @@ export function useGame() {
   }
 
   onUnmounted(() => {
+    window.clearTimeout(previewTimer);
     window.clearTimeout(toastTimer);
     window.clearTimeout(restoreTimer);
     window.removeEventListener('online', resume);
@@ -217,7 +272,7 @@ export function useGame() {
   });
 
   return {
-    room, game, seat, token, nickname, invite, connected, pending, toast,
+    room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
     enter, act, leave, notify, reconnect,
   };
 }

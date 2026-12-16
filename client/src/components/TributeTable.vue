@@ -7,6 +7,7 @@ import type { Card, Panel, RoomState } from '../types';
 import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 import TransferList from './TransferList.vue';
+import RoomChat from './RoomChat.vue';
 
 const props = defineProps<{
   room: RoomState;
@@ -85,11 +86,12 @@ function submit() {
           <b :aria-current="i === step ? 'step' : undefined" :class="{ completed: i < step }">{{ item.label }}</b>
         </template>
       </nav>
+      <RoomChat :key="state.stage + mine" :seat="seat" />
       <button aria-label="玩法说明" @click="emit('panel', 'rules')"><BookOpen :size="19" /></button>
     </header>
 
     <div class="trade-desk">
-      <section class="ledger paper" :class="{ active: ['give', 'take'].includes(state.stage) }">
+      <section class="ledger paper" :data-chat-avoid="mine && state.stage === 'take' ? '' : undefined" :class="{ active: ['give', 'take'].includes(state.stage) }">
         <header>
           <h2>贡牌</h2>
           <span v-if="state.winners.length === 3" class="sequence">
@@ -108,7 +110,7 @@ function submit() {
           @choose="select"
         />
       </section>
-      <section class="ledger paper" :class="{ active: ['return', 'pick'].includes(state.stage) }">
+      <section class="ledger paper" :data-chat-avoid="mine && state.stage === 'pick' ? '' : undefined" :class="{ active: ['return', 'pick'].includes(state.stage) }">
         <header>
           <h2>还贡</h2>
           <span v-if="state.losers.length === 1" class="truncate">{{ name(state.losers[0]) }} 收齐 6 张</span>
@@ -141,7 +143,7 @@ function submit() {
       </section>
     </div>
 
-    <div class="trade-dock">
+    <div class="trade-dock" data-chat-stop>
       <div class="trade-action">
         <div class="trade-prompt" role="status">
           <Check v-if="state.stage === 'done'" :size="19" />

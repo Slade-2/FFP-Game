@@ -1,7 +1,7 @@
 import type { Card, GameMode } from './types';
 
 export const modeNames: Record<GameMode, string> = {
-  dahua: '打花', dapengyou: '积分-打朋友', tribute: '贡牌-打朋友',
+  dahua: '打花', dapengyou: '积分-打朋友', tribute: '贡牌-打朋友', holdem: '德州扑克',
 };
 
 export const RANK_LABELS = ['4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2', '3'];
