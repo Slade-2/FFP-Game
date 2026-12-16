@@ -60,6 +60,14 @@ describe('提示候选', () => {
     expect(findSmallestWinningPlay(hand, [card(0, 0), card(0, 1)]))
       .toEqual([card(2, 0), card(2, 1)]);
   });
+
+  it('同花能管最大的顺子，顺子不能管同花', () => {
+    const straight = [card(6, 0), card(7, 1), card(8, 2), card(9, 3), card(10, 3)];
+    const flush = [card(0, 0), card(1, 0), card(2, 0), card(3, 0), card(5, 0)];
+
+    expect(findSmallestWinningPlay(flush, straight)).toEqual(flush);
+    expect(findSmallestWinningPlay(straight, flush)).toBeNull();
+  });
 });
 
 describe('牌型大小比较', () => {
@@ -96,12 +104,23 @@ describe('牌型大小比较', () => {
     const fourWithOne = [card(0, 0), card(0, 1), card(0, 2), card(0, 3), card(1, 0)];
     const straightFlush = [card(0, 3), card(1, 3), card(2, 3), card(3, 3), card(4, 3)];
 
-    expect(beats(flush, straight)).toBe(true);
-    expect(beats(straight, flush)).toBe(false);
-    expect(beats(straight, fullHouse)).toBe(true);
-    expect(beats(fullHouse, fourWithOne)).toBe(true);
-    expect(beats(fourWithOne, straightFlush)).toBe(true);
-    expect(beats(straightFlush, fourWithOne)).toBe(false);
+    const ascending = [straight, flush, fullHouse, fourWithOne, straightFlush];
+    for (const [i, previous] of ascending.entries()) {
+      for (const [j, next] of ascending.entries()) {
+        expect(beats(previous, next)).toBe(j > i);
+        expect(Math.sign(comparePlayStrength(previous, next))).toBe(Math.sign(i - j));
+      }
+    }
+  });
+
+  it('五张牌型与不足五张的牌型不能互管', () => {
+    const flush = [card(0, 0), card(1, 0), card(2, 0), card(3, 0), card(5, 0)];
+    const four = [card(6, 0), card(6, 1), card(6, 2), card(6, 3)];
+    for (let size = 1; size <= 4; size++) {
+      const shorter = four.slice(0, size);
+      expect(beats(shorter, flush)).toBe(false);
+      expect(beats(flush, shorter)).toBe(false);
+    }
   });
 
   it('同级五张牌型按最大牌比较，三带二和四带一按主牌点数比较', () => {

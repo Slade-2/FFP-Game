@@ -24,21 +24,13 @@ export interface Play {
   };
 }
 
-const TYPE_RANK: Partial<Record<PlayType, number>> = {
-  FLUSH: 0,
-  STRAIGHT: 1,
-  FULL_HOUSE: 2,
-  FOUR_WITH_ONE: 3,
-  STRAIGHT_FLUSH: 4,
-};
-
 export const LEAD_TYPE_RANK: Record<PlayType, number> = {
   SINGLE: 0,
   PAIR: 1,
   TRIPLE: 2,
   FOUR: 3,
-  FLUSH: 0,
-  STRAIGHT: 1,
+  STRAIGHT: 0,
+  FLUSH: 1,
   FULL_HOUSE: 2,
   FOUR_WITH_ONE: 3,
   STRAIGHT_FLUSH: 4,
@@ -151,12 +143,12 @@ function beatsPlay(previous: Play | null, next: Play | null): boolean {
     return compareKeys(previous, next, 'rank');
   }
 
-  const previousRank = TYPE_RANK[previous.type];
-  const nextRank = TYPE_RANK[next.type];
-  if (previousRank === undefined || nextRank === undefined) {
+  if (previous.cards.length !== 5 || next.cards.length !== 5) {
     return false;
   }
 
+  const previousRank = LEAD_TYPE_RANK[previous.type];
+  const nextRank = LEAD_TYPE_RANK[next.type];
   if (previousRank !== nextRank) {
     return nextRank > previousRank;
   }
