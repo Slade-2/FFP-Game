@@ -210,7 +210,7 @@ export class BotBrain {
   }
 
   onTeamReveal(reveal: BotTeamReveal): void {
-    if (this.mode !== 'dapengyou') {
+    if (this.mode === 'dahua') {
       return;
     }
     if (reveal.selfCall) {
@@ -284,8 +284,8 @@ export class BotBrain {
   }
 
   chooseCall(hand: Card[]): BotCall {
-    if (this.mode !== 'dapengyou') {
-      return this.selfCallTarget(hand) ?? { r: 0, s: 0 };
+    if (this.mode === 'dahua') {
+      return this.selfCallTarget(hand) ?? this.safeCall(hand);
     }
 
     const bigCards = hand.filter((card) => card.r >= BIG_CARD_RANK).length;
@@ -405,7 +405,9 @@ export class BotBrain {
     const medium = sortCards(hand).filter(
       (card) => card.r >= SELF_CALL_RANK_MIN && card.r <= SELF_CALL_RANK_MAX,
     );
-    const fallback = sortCards(hand).filter((card) => card.r <= SELF_CALL_RANK_MAX);
+    const fallback = sortCards(hand).filter((card) =>
+      card.r <= SELF_CALL_RANK_MAX && !(card.r === 0 && card.s === 0),
+    );
     const target = medium[0] ?? fallback[0];
     return target ? { r: target.r, s: target.s } : null;
   }

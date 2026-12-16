@@ -4,6 +4,7 @@ import { BotBrain } from './bot';
 import type { GameDatabase } from './db';
 import { GameEngine, type GameMode, type GamePlayer } from './game';
 import { findSmallestWinningPlay, type Card } from './rules';
+import type { TributeAction, TributePlan, TributeState } from './tribute';
 
 export type RoomKind = 'normal' | 'test';
 
@@ -40,6 +41,12 @@ interface RoomOptions {
   rematchTimeoutMs: number;
 }
 
+function randomCall(): Card {
+  // 4 到 10 共 28 张，跳过编号 0 的方块 4。
+  const id = 1 + Math.floor(Math.random() * 27);
+  return { r: Math.floor(id / 4), s: id % 4 };
+}
+
 export class Room {
   readonly id: string;
   readonly mode: GameMode;
@@ -63,6 +70,11 @@ export class Room {
   } | null = null;
   private lastGameOver: Record<string, unknown> | null = null;
   private readonly botTimers = new Map<number, NodeJS.Timeout>();
+  private readonly tributeTimers = new Map<number, {
+    timer: NodeJS.Timeout;
+    stage: TributeState['stage'];
+    expiresAt: number;
+  }>();
   private readonly rematchVotes = new Set<number>();
   private rematchTimer: NodeJS.Timeout | null = null;
   private rematchExpiresAt: number | null = null;
@@ -195,6 +207,11 @@ export class Room {
     this.broadcastState();
     if (this.game) {
       socket.emit('game:deal', { cards: this.game.getHand(seat) });
+      const tribute = this.game.tribute;
+      if (tribute) {
+        socket.emit('game:tribute', tribute);
+        this.sendTributeDeadline(seat);
+      }
       if (this.lastCallResult) {
         socket.emit('game:call-result', { ...this.lastCallResult, replay: true });
       }
@@ -237,6 +254,10 @@ export class Room {
     this.requireGame().call(seat, rank, suit);
   }
 
+  exchangeCards(seat: number, stage: TributeAction, cards: Card[]): void {
+    this.requireGame().exchangeCards(seat, stage, cards);
+  }
+
   pass(seat: number): void {
     this.requireGame().pass(seat);
   }
@@ -276,7 +297,7 @@ export class Room {
   leave(seat: number): void {
     const member = this.memberAt(seat);
     const gamePhase = this.game?.phase;
-    if (gamePhase === 'calling' || gamePhase === 'playing') {
+    if (gamePhase && gamePhase !== 'over') {
       member.connected = false;
       member.socketId = '';
       member.disconnectedAt = Date.now();
@@ -332,13 +353,15 @@ export class Room {
   }
 
   close(): void {
+    for (const { timer } of this.tributeTimers.values()) clearTimeout(timer);
+    this.tributeTimers.clear();
     this.clearActionTimer();
     this.clearBotTimers();
     this.clearRematchTimer();
     this.botBrains.clear();
   }
 
-  private startGame(): void {
+  private startGame(plan?: TributePlan | null): void {
     if (this.game) {
       return;
     }
@@ -364,7 +387,7 @@ export class Room {
         this.handleGameEvent(event, payload, seat);
       },
     });
-    this.game.start();
+    this.game.start(plan);
     this.broadcastState();
   }
 
@@ -388,6 +411,10 @@ export class Room {
       this.botBrains.clear();
       this.broadcastState();
       this.scheduleBotRematchVotes();
+    } else if (event === 'game:tribute') {
+      this.io.to(this.id).emit(event, payload);
+      this.scheduleTribute(this.requireGame().tribute!);
+      return;
     } else if (event === 'game:call-request' && seat !== undefined) {
       if (this.memberAt(seat).isBot) {
         this.scheduleBotCall(seat);
@@ -470,6 +497,46 @@ export class Room {
     this.io.to(target.socketId).emit(event, payload);
   }
 
+  private scheduleTribute({ actors, stage }: TributeState): void {
+    // 多人可同时还贡。某人先交牌不能重置其他人的计时。
+    for (const [seat, action] of this.tributeTimers) {
+      if (action.stage !== stage || !actors.includes(seat)) {
+        clearTimeout(action.timer);
+        this.tributeTimers.delete(seat);
+      }
+    }
+    if (stage === 'give' || stage === 'done') {
+      this.clearActionTimer();
+      const game = this.requireGame();
+      this.actionTimer = setTimeout(() => {
+        if (game !== this.game || game.phase !== 'tribute') return;
+        game.advanceTribute();
+        if (stage === 'done') this.broadcastState();
+      }, stage === 'give' ? 2200 : 3600);
+      return;
+    }
+    for (const seat of actors) {
+      if (!this.tributeTimers.has(seat)) {
+        const bot = this.memberAt(seat).isBot;
+        const delay = bot ? this.botDelay() : this.options.playTimeoutMs;
+        if (!bot && delay <= 0) continue;
+        const timer = setTimeout(() => this.game?.autoExchange(seat), delay);
+        this.tributeTimers.set(seat, { timer, stage, expiresAt: Date.now() + delay });
+      }
+      this.sendTributeDeadline(seat);
+    }
+  }
+
+  private sendTributeDeadline(seat: number): void {
+    const action = this.tributeTimers.get(seat);
+    const member = this.memberAt(seat);
+    if (action && member.connected && !member.isBot) {
+      this.io.to(member.socketId).emit('game:deadline', {
+        seat, kind: 'tribute', expiresAt: action.expiresAt, serverNow: Date.now(),
+      });
+    }
+  }
+
   private scheduleCallTimeout(seat: number): void {
     this.clearActionTimer();
     if (this.options.callTimeoutMs <= 0) {
@@ -484,7 +551,8 @@ export class Room {
       if (!this.game || this.game.phase !== 'calling' || this.game.currentSeat !== seat) {
         return;
       }
-      this.game.call(seat, Math.floor(Math.random() * 7), Math.floor(Math.random() * 4));
+      const call = randomCall();
+      this.game.call(seat, call.r, call.s);
     }, this.options.callTimeoutMs);
   }
 
@@ -496,9 +564,7 @@ export class Room {
         return;
       }
       const brain = this.botBrains.get(seat);
-      const call = brain
-        ? brain.chooseCall(this.game.getHand(seat))
-        : { r: Math.floor(Math.random() * 7), s: Math.floor(Math.random() * 4) };
+      const call = brain ? brain.chooseCall(this.game.getHand(seat)) : randomCall();
       this.game.call(seat, call.r, call.s);
     }, this.botDelay()));
   }
@@ -625,8 +691,9 @@ export class Room {
     this.clearBotTimers();
     this.clearRematchTimer();
     this.rematchVotes.clear();
+    const plan = this.requireGame().result?.nextTribute;
     this.game = null;
-    this.startGame();
+    this.startGame(plan);
   }
 
   private rematchState(): Record<string, unknown> {
@@ -681,7 +748,7 @@ export class Room {
     const totals = this.database.recordMatch({
       roomId: this.id,
       mode: this.mode,
-      rankings: payload.rankings as number[],
+      rankings: (payload.rankings as number[]).slice(0, payload.rankedCount as number),
       scoreChanges: changes,
       players: players.map((member) => ({
         seat: member.seat,
@@ -775,7 +842,7 @@ export class RoomManager {
     },
   ): CreateRoomResult {
     if (socket.data.roomId) throw new Error('请先退出当前房间');
-    if (mode !== 'dahua' && mode !== 'dapengyou') throw new Error('玩法无效');
+    if (mode !== 'dahua' && mode !== 'dapengyou' && mode !== 'tribute') throw new Error('玩法无效');
     const roomId = this.generateRoomId();
     const room = new Room(
       this.io,
@@ -832,6 +899,11 @@ export class RoomManager {
   call(socket: Socket, rank: number, suit: number): void {
     const { room, seat } = this.resolve(socket);
     room.call(seat, rank, suit);
+  }
+
+  exchangeCards(socket: Socket, stage: TributeAction, cards: Card[]): void {
+    const { room, seat } = this.resolve(socket);
+    room.exchangeCards(seat, stage, cards);
   }
 
   pass(socket: Socket): void {

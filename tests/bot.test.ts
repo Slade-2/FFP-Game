@@ -84,6 +84,15 @@ describe('BotBrain 打花/打朋友机器人智能', () => {
     expect(hand.some((item) => item.r === call.r && item.s === call.s)).toBe(false);
   });
 
+  it.each(['dapengyou', 'tribute'] as const)('%s 机器人强手仅有方块4在可叫点数内时改叫别的牌', mode => {
+    const brain = new BotBrain(1, mode);
+    const hand = [card(0, 0), card(10, 1), card(11, 0), card(11, 1), card(12, 0), card(12, 1)];
+    const call = brain.chooseCall(hand);
+    expect(call.r * 4 + call.s).toBeGreaterThan(0);
+    expect(call.r).toBeLessThanOrEqual(6);
+    expect(brain.chooseCall([...hand, card(0, 1)])).toEqual(card(0, 1));
+  });
+
   it('强手牌自叫时叫自己持有的中等牌', () => {
     const brain = new BotBrain(1, 'dapengyou');
     const hand = [

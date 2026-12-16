@@ -1,12 +1,29 @@
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { io as createClient, type Socket as ClientSocket } from 'socket.io-client';
 import { createAppServer } from '../server';
+import type { Transfer } from '../server/tribute';
 import { beats, type Card } from '../server/rules';
 
 interface Signal {
   event: string;
   payload: any;
+}
+
+// 固定首局发牌，让首家同时持有方块 4 和可用于独打的梅花 4。
+async function readyForSolo(clients: ClientSocket[]) {
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.99999);
+  try {
+    await Promise.all(clients.map(socket => emitAck(socket, 'room:ready', {})));
+  } finally {
+    random.mockRestore();
+  }
+}
+
+function expectDuration(deadline: { expiresAt: number; serverNow: number }, ms: number) {
+  const duration = deadline.expiresAt - deadline.serverNow;
+  expect(duration).toBeGreaterThan(ms - 100);
+  expect(duration).toBeLessThanOrEqual(ms);
 }
 
 describe('M2 Socket.IO 打花全流程', () => {
@@ -54,9 +71,11 @@ describe('M2 Socket.IO 打花全流程', () => {
     const bySeat = new Map(seats.map((item) => [item.seat, item.socket]));
     const hands = new Map<number, Card[]>();
     const turnControls: Array<{ socketSeat: number; payload: any }> = [];
+    const deadlines: Array<{ quickPass: boolean; expiresAt: number; serverNow: number }> = [];
     const deals = new Map<number, Promise<Signal>>();
     for (const item of seats) {
       deals.set(item.seat, onceSignal(item.socket, 'game:deal'));
+      item.socket.on('game:deadline', deadline => deadlines.push(deadline));
       item.socket.on('game:turn-control', (payload) => {
         turnControls.push({ socketSeat: item.seat, payload });
       });
@@ -126,6 +145,10 @@ describe('M2 Socket.IO 打花全流程', () => {
     expect(new Set(signal.payload.rankings).size).toBe(4);
     expect((signal.payload.scoreChanges as number[]).reduce((sum, value) => sum + value, 0))
       .toBe(0);
+    expect(signal.payload.remainingHands).toEqual([0, 1, 2, 3].map(seat => hands.get(seat)));
+    expect(deadlines.some(d => d.quickPass)).toBe(true);
+    expect(deadlines.some(d => !d.quickPass)).toBe(true);
+    for (const deadline of deadlines) expectDuration(deadline, deadline.quickPass ? 5_000 : 30_000);
     expect(turnControls.length).toBeGreaterThan(0);
     expect(turnControls.every((item) => (
       item.socketSeat === item.payload.seat
@@ -172,12 +195,12 @@ describe('M2 Socket.IO 打花全流程', () => {
       });
     }
 
-    await Promise.all(seats.map(({ socket }) => emitAck(socket, 'room:ready', {})));
+    await readyForSolo(clients);
     await Promise.all(dealPromises.values());
     const callerSeat = await Promise.any(callRequests);
     const callerSocket = seats.find((item) => item.seat === callerSeat)?.socket as ClientSocket;
     const bySeat = new Map(seats.map((item) => [item.seat, item.socket]));
-    const ownCard = (hands.get(callerSeat) as Card[]).find((card) => card.r <= 6) as Card;
+    const ownCard = (hands.get(callerSeat) as Card[]).find((card) => card.r === 0 && card.s === 1) as Card;
     expect(ownCard).toBeDefined();
 
     const signals: Signal[] = [];
@@ -256,6 +279,90 @@ describe('M2 Socket.IO 打花全流程', () => {
       .flatMap((items) => items)
       .filter((item) => item.event !== 'game:team-reveal');
     expect(JSON.stringify(publicPackets)).not.toMatch(/teammate|isTeammate|solo/i);
+  }, 15000);
+
+  it('贡牌重赛四端同步，重连恢复换牌与原倒计时，收齐后才叫牌', async () => {
+    const seats = [0, 1, 2, 3];
+    const clients = await Promise.all(seats.map(() => connect(url, sockets)));
+    const host = await emitAck(clients[0], 'room:create', { mode: 'tribute', nickname: '甲' });
+    const tokens = [host.playerToken];
+    const roomId = host.roomId;
+    for (const seat of seats.slice(1)) {
+      const join = await emitAck(clients[seat], 'room:join', { roomId, nickname: String(seat) });
+      tokens.push(join.playerToken);
+    }
+    const all = (event: string) => Promise.all(clients.map(socket => onceSignal(socket, event)));
+    const deals = all('game:deal');
+    const results = all('game:over');
+    const callClock = Promise.race(clients.map(socket => onceSignal(socket, 'game:deadline')));
+    await readyForSolo(clients);
+    const hands: Card[][] = (await deals).map(d => d.payload.cards);
+    const caller = hands.findIndex(hand => hand.some(c => !c.r && !c.s));
+    expectDuration((await callClock).payload, 30_000);
+    expect(await emitAck(clients[caller], 'game:call', { r: 0, s: 0 })).toEqual({ ok: false, error: '不能叫方块4' });
+    expect(await emitAck(clients[caller], 'game:call', { r: 0, s: 1 })).toEqual({ ok: true });
+    for (const card of hands[caller].slice(0, -5)) {
+      expect(await emitAck(clients[caller], 'game:play', { cards: [card] })).toEqual({ ok: true });
+      for (const step of [1, 2, 3]) {
+        expect(await emitAck(clients[(caller + step) % 4], 'game:pass', {})).toEqual({ ok: true });
+      }
+    }
+    const lastCards = hands[caller].slice(-5);
+    expect(await emitAck(clients[caller], 'game:play', { cards: lastCards })).toEqual({ ok: true });
+    hands[caller] = [];
+    for (const { payload } of await results) {
+      expect(payload.remainingHands).toEqual(hands);
+      expect(payload.lastPlay).toEqual({ seat: caller, type: 'FOUR_WITH_ONE', cards: lastCards });
+      expect(payload.nextTribute.winners).toEqual([caller]);
+    }
+    expect(appServer.database.listMatches(tokens[(caller + 1) % 4])[0]).toMatchObject({
+      mode: 'tribute', rank: null, scoreChange: -4,
+    });
+    const give = all('game:tribute');
+    const initialHands = all('game:hand');
+    const deadline = onceSignal(clients[caller], 'game:deadline');
+    await Promise.all(clients.map(socket => emitAck(socket, 'game:rematch', { vote: true })));
+    const states = (await give).map(d => d.payload);
+    expect(states.every(state => JSON.stringify(state) === JSON.stringify(states[0]))).toBe(true);
+    expect(states[0].stage).toBe('give');
+    expect(states[0].gifts).toHaveLength(6);
+    const privateHands = (await initialHands).map(d => d.payload.cards);
+    expect(privateHands.flat()).toHaveLength(52);
+    expect(privateHands[caller]).toHaveLength(19);
+    expect(await emitAck(clients[caller], 'game:call', { r: 0, s: 1 })).toMatchObject({ ok: false });
+    const original = (await deadline).payload;
+    expectDuration(original, 30_000);
+    clients[caller].disconnect();
+    clients[caller] = await connect(url, sockets);
+    const replay = onceSignal(clients[caller], 'game:tribute');
+    const clock = onceSignal(clients[caller], 'game:deadline');
+    const hand = onceSignal(clients[caller], 'game:deal');
+    expect(await emitAck(clients[caller], 'room:join', { roomId, playerToken: tokens[caller] }))
+      .toMatchObject({ reconnected: true });
+    expect((await hand).payload.cards).toEqual(privateHands[caller]);
+    expect((await clock).payload.expiresAt).toBe(original.expiresAt);
+    expect((await replay).payload).toMatchObject({ stage: 'return', actors: [caller], gifts: states[0].gifts });
+    const cards = states[0].gifts.map((item: Transfer) => item.card);
+    const action = { stage: 'return', cards };
+    expect(await emitAck(clients[(caller + 1) % 4], 'game:exchange', action)).toMatchObject({ ok: false });
+    const call = Promise.race(clients.map((socket, seat) => onceSignal(socket, 'game:call-request').then(() => seat)));
+    let next = all('game:tribute');
+    const order = states[0].pickOrder;
+    const pickClock = onceSignal(clients[order[0]], 'game:deadline');
+    expect(await emitAck(clients[caller], 'game:exchange', action)).toEqual({ ok: true });
+    expectDuration((await pickClock).payload, 30_000);
+    for (const [i, seat] of [...order, ...order].entries()) {
+      const snapshots = await next;
+      expect(snapshots.every(s => s.payload.stage === 'pick' && s.payload.actors[0] === seat)).toBe(true);
+      next = all('game:tribute');
+      expect(await emitAck(clients[seat], 'game:exchange', { stage: 'pick', cards: [cards[i]] }))
+        .toEqual({ ok: true });
+    }
+    for (const { payload } of await next) {
+      expect(payload.stage).toBe('done');
+      expect(payload.returns.every((item: Transfer) => item.to !== null)).toBe(true);
+    }
+    expect(await call).toBe(privateHands.findIndex(hand => hand.some((c: Card) => !c.r && !c.s)));
   }, 15000);
 
   it('对局记录 API 按玩家返回名次和得分明细', async () => {

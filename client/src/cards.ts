@@ -1,4 +1,8 @@
-import type { Card } from './types';
+import type { Card, GameMode } from './types';
+
+export const modeNames: Record<GameMode, string> = {
+  dahua: '打花', dapengyou: '积分-打朋友', tribute: '贡牌-打朋友',
+};
 
 export const RANK_LABELS = ['4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2', '3'];
 export const SUIT_LABELS = ['♦', '♣', '♥', '♠'];
@@ -17,6 +21,14 @@ export function sortCards(cards: Card[]): Card[] {
 
 export function cardKey(card: Card): number {
   return card.r * 4 + card.s;
+}
+
+// 每次从按下前的选择重算，回滑时才能恢复原来选中的牌。
+export function selectRange(hand: Card[], initial: Card[], from: number, to: number): Card[] {
+  const range = hand.slice(Math.min(from, to), Math.max(from, to) + 1);
+  if (initial.includes(hand[from])) return initial.filter(card => !range.includes(card));
+  if (to < from) range.reverse();
+  return [...new Set([...initial, ...range])].slice(0, 5);
 }
 
 export const playNames: Record<string, string> = {

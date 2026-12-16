@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { History, Trophy } from '@lucide/vue';
-import { signed } from '../cards';
+import { ArrowLeftRight, CheckCheck, History, Trophy } from '@lucide/vue';
+import { cardKey, modeNames, playNames, signed, sortCards } from '../cards';
 import type { GameOver, RematchState, RoomState } from '../types';
+import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 
 const props = defineProps<{
@@ -11,16 +12,28 @@ const props = defineProps<{
   result: GameOver;
   rematch: RematchState | null;
   busy: boolean;
+  hasReview: boolean;
 }>();
-defineEmits<{ vote: [value: boolean]; leave: []; records: [] }>();
+defineEmits<{ vote: [value: boolean]; leave: []; records: []; review: [] }>();
 const voted = computed(() => props.rematch?.votes.includes(props.seat));
+const nextRound = computed(() => {
+  const plan = props.result.nextTribute;
+  if (!plan) return '头包尾 · 下局免贡';
+  const kind = plan.winners.length !== 2 ? '独打' : plan.giveCount === 2 ? '双贡' : '单贡';
+  return kind + (plan.winners.includes(props.seat)
+    ? ` · 下局收贡 ${plan.returnCount} 张，再还贡 ${plan.returnCount} 张`
+    : ` · 下局贡出最大的 ${plan.giveCount} 张`);
+});
 const rows = computed(() => props.result.rankings.map(seat => {
   const total = props.result.totals?.find(item => item.seat === seat);
   const player = props.room.players.find(item => item.seat === seat);
+  const last = props.result.lastPlay?.seat === seat ? props.result.lastPlay : null;
   return {
     seat, name: total?.nickname ?? player?.nickname ?? '已离开',
     score: total?.score ?? player?.score,
     change: props.result.scoreChanges?.[seat] ?? (seat === props.seat ? props.result.yourScoreChange : undefined),
+    last,
+    cards: last?.cards ?? sortCards(props.result.remainingHands[seat]),
   };
 }));
 </script>
@@ -28,28 +41,196 @@ const rows = computed(() => props.result.rankings.map(seat => {
 <template>
   <main class="results">
     <section class="paper">
-      <Trophy class="cup" :size="38" />
-      <h1>{{ result.rankings[0] === seat ? '拿下头游' : '本局结算' }}</h1>
-      <p>{{ room.mode === 'dahua' ? '打花' : '打朋友' }} · 房间 {{ room.roomId }}
-        <span v-if="room.testing || room.players.some(p => p.isBot)"> · 不计入总分</span>
-      </p>
-      <ol class="standings">
+      <header>
+        <div class="title">
+          <h1><Trophy class="cup" />{{ result.rankings[0] === seat ? '拿下头游' : '本局结算' }}</h1>
+          <button v-if="hasReview" class="review-button" @click="$emit('review')">
+            <ArrowLeftRight :size="15" />换牌记录
+          </button>
+        </div>
+        <p>{{ modeNames[room.mode] }} · 房间 {{ room.roomId }}
+          <span v-if="room.testing || room.players.some(p => p.isBot)"> · 不计入总分</span>
+        </p>
+      </header>
+      <ol class="scores">
         <li v-for="(row, i) in rows" :key="row.seat" :class="{ self: row.seat === seat }">
-          <b>{{ i + 1 }}</b><i class="portrait" :class="'cat-' + row.seat" />
-          <strong class="truncate">{{ row.name }}</strong><small v-if="row.seat === seat">我</small>
-          <small>总分 {{ row.score }}</small>
-          <span v-if="row.change !== undefined">{{ signed(row.change) }}</span>
+          <div class="identity">
+            <b :class="{ unranked: i >= result.rankedCount }">{{ i < result.rankedCount ? i + 1 : '—' }}</b>
+            <i class="portrait" :class="'cat-' + row.seat" />
+            <strong class="truncate" :title="row.name">{{ row.name }}</strong>
+            <small v-if="row.seat === seat">我</small>
+          </div>
+          <div
+            v-if="row.cards.length" class="card-summary" :class="row.last ? 'closing' : 'remaining'"
+            :aria-label="row.name + (row.last ? '的最后一手' : '的剩牌')"
+          >
+            <small v-if="row.last">最后一手 · {{ playNames[row.last.type] }}</small>
+            <small v-else>{{ i >= result.rankedCount ? '未出完' : '剩牌' }} · {{ row.cards.length }} 张</small>
+            <div class="spread">
+              <CardView
+                v-for="(card, j) in row.cards" :key="cardKey(card)" class="compact" :card="card"
+                :style="{ '--i': j }"
+              />
+            </div>
+          </div>
+          <small v-else class="out"><CheckCheck :size="16" />已出完</small>
+          <div class="points">
+            <small>总分 {{ row.score }}</small>
+            <span v-if="row.change !== undefined" :class="{ gain: row.change > 0 }">{{ signed(row.change) }}</span>
+          </div>
         </li>
       </ol>
-      <button class="primary" :disabled="busy || room.players.length !== 4" @click="$emit('vote', !voted)">
-        {{ room.players.length !== 4 ? '有玩家已离开' : voted ? '取消投票' : '再来一局' }}
-        <small v-if="rematch?.count">{{ rematch.count }}/4</small>
-        <Countdown v-if="rematch?.expiresAt" :deadline="rematch.expiresAt" />
-      </button>
+      <div v-if="room.mode === 'tribute'" class="next-round">{{ nextRound }}</div>
       <footer>
         <button @click="$emit('leave')">返回大厅</button>
+        <button class="primary" :disabled="busy || room.players.length !== 4" @click="$emit('vote', !voted)">
+          {{ room.players.length !== 4 ? '有玩家已离开' : voted ? '取消投票' : '再来一局' }}
+          <small v-if="rematch?.count">{{ rematch.count }}/4</small>
+          <Countdown v-if="rematch?.expiresAt" :deadline="rematch.expiresAt" />
+        </button>
         <button @click="$emit('records')"><History :size="16" />对局记录</button>
       </footer>
     </section>
   </main>
 </template>
+
+<style scoped>
+.results {
+  padding: max(16px, var(--top)) max(12px, var(--right)) max(20px, var(--bottom)) max(12px, var(--left));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 100dvh;
+  text-align: center;
+}
+.paper {
+  width: min(100%, 920px);
+  padding: clamp(22px, 4vw, 38px);
+  container-type: inline-size;
+  animation: settle-in .28s cubic-bezier(.2,.8,.3,1) backwards;
+}
+@keyframes settle-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+h1, .title, .identity, .points, .out, .spread { display: flex; align-items: center; gap: 9px; }
+.title { justify-content: center; flex-wrap: wrap; }
+.review-button {
+  color: #1c624d;
+  border: 1px solid #a4bda7;
+  border-radius: 18px;
+  min-height: 34px;
+  padding-inline: 10px;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 650;
+}
+h1 { font: 44px/1.2 var(--brush); justify-content: center; }
+.cup { width: .8em; height: .8em; color: #ad641e; }
+p { margin-top: 6px; color: var(--muted); font-size: 14px; }
+.scores { margin: 22px 0; }
+li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 54%) minmax(0, 16%);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  min-height: 88px;
+  border-block: 1px solid transparent;
+}
+li + li { border-top-color: #e5d4b5; }
+li.self { border-color: #b0ccab; background: #e6f0dc; border-radius: 12px; }
+li.self + li { border-top-color: transparent; }
+.identity b { font: bold 22px Georgia, serif; color: #a75313; min-width: 1.1em; }
+.identity .unranked { color: #86765c; font-size: 17px; }
+.identity small { background: #16604e; color: white; padding: 1px 5px; border-radius: 5px; }
+.identity small, .points small { white-space: nowrap; }
+.points { justify-content: flex-end; }
+.points span { font: 750 24px/1.1 system-ui; min-width: 2em; text-align: right; }
+.points .gain { color: var(--red); }
+.scores :is(.out, .card-summary small, .points small) { color: #605947; font-size: 13px; }
+.card-summary { container-type: inline-size; text-align: left; }
+.card-summary small { display: block; margin-bottom: 4px; }
+.scores .closing small { color: #925014; font-weight: 650; }
+.spread { --w: min(34px, (100cqw - 24px) / 13); gap: 2px; }
+.spread .face { animation: show-card .29s calc(var(--i) * 28ms) backwards; }
+@keyframes show-card { from { transform: rotateY(80deg) translateY(6px); opacity: 0; } }
+.out { gap: 5px; }
+.next-round { color: #89521d; margin: -6px auto 18px; font-size: 15px; font-weight: 650; }
+footer { display: grid; grid-template-columns: 1fr minmax(220px, 40%) 1fr; gap: 12px; }
+footer button { min-height: 44px; font-weight: 600; font-size: 15px; }
+footer .primary { min-height: 50px; font-size: 17px; }
+footer .countdown { color: inherit; }
+@container (max-width: 735px) {
+  .points { flex-direction: column-reverse; align-items: flex-end; gap: 2px; }
+  .points span { font-size: 20px; }
+  .identity { gap: 6px; }
+  .portrait { width: 32px; }
+  li { gap: 7px; min-height: 72px; padding-inline: 6px; }
+}
+@container (max-width: 525px) {
+  h1 { font-size: 34px; }
+  p, .next-round { font-size: 12px; }
+  .scores { margin: 14px 0; }
+  li { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 56px; padding: 8px 6px; }
+  .points { grid-column: 3; grid-row: 1; }
+  .card-summary { display: flex; flex-direction: column; grid-column: 1 / -1; grid-row: 2; }
+  .card-summary small { font-size: 12px; }
+  .card-summary.closing { flex-direction: row; align-items: center; gap: 10px; }
+  .card-summary.closing small { margin: 0; }
+  .spread { --w: min(34px, 3dvh, (100cqw - 24px) / 13); }
+  .identity b { font-size: 17px; }
+  .identity { font-size: 14px; }
+  .out { gap: 2px; }
+  .out svg { display: none; }
+  .next-round { margin: 0 auto 12px; }
+  footer { grid-template-columns: 1fr 1fr; gap: 8px; }
+  footer .primary { grid-column: 1 / -1; grid-row: 1; min-height: 43px; }
+  footer button { font-size: 14px; min-height: 36px; }
+}
+@media (max-height: 805px) and (max-width: 610px) and (orientation: portrait) {
+  .results { padding-block: max(6px, var(--top)) max(12px, var(--bottom)); }
+  .paper { padding: 18px; }
+  h1 { font-size: 27px; }
+  .scores { margin: 8px 0; }
+  li { padding-block: 4px; gap: 3px; min-height: 44px; }
+  .spread { --w: min(28px, (100cqw - 24px) / 13); }
+  .card-summary small { margin-bottom: 2px; }
+  .scores :is(.card-summary small, .points small) { font-size: 12px; }
+  .points, .card-summary { line-height: 1.1; }
+  .points span { font-size: 18px; }
+  .identity .portrait { width: 28px; }
+  footer { gap: 6px; }
+}
+@media (max-height: 620px) and (orientation: portrait) {
+  .paper { padding-block: 14px; }
+  .scores { margin-block: 5px; }
+  li { padding-block: 3px; }
+  .spread { --w: min(4dvh, (100cqw - 24px) / 13); }
+  .next-round { margin: 0 auto 6px; }
+}
+@media (max-height: 680px) and (orientation: landscape) {
+  .results { padding-block: max(6px, var(--top)) max(12px, var(--bottom)); }
+  .paper { padding: 13px 18px 16px; }
+  header { display: flex; gap: 12px; align-items: center; justify-content: center; }
+  h1 { font-size: 25px; }
+  p, .next-round { font-size: 12px; margin: 0; }
+  .next-round { margin-bottom: 6px; }
+  .scores { margin: 5px 0; }
+  li { min-height: clamp(38px, 13dvh, 66px); padding: 2px 6px; grid-template-columns: minmax(0, 1fr) 53% 15%; gap: 5px; }
+  .card-summary, .points { grid-area: auto; }
+  .identity { font-size: 13px; gap: 5px; }
+  .identity b, .identity .unranked { font-size: 15px; }
+  .portrait { width: 26px; }
+  .spread { --w: min(26px, 5.6dvh, (100cqw - 24px) / 13); }
+  .card-summary small { margin-bottom: 0; line-height: 1.15; }
+  .scores :is(.out, .card-summary small, .points small) { font-size: 11px; }
+  .points span { font-size: 17px; }
+  .points { line-height: 1.1; }
+  footer { grid-template-columns: 1fr minmax(185px, 40%) 1fr; }
+  footer button, footer .primary { grid-area: auto; min-height: 36px; font-size: 14px; }
+}
+@media (max-height: 355px) and (orientation: landscape) {
+  .paper { padding-block: 12px 14px; }
+  .review-button { min-height: 30px; }
+  .scores { margin-block: 3px; }
+  .next-round { margin-bottom: 3px; }
+}
+</style>

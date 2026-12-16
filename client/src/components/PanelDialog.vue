@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { ArrowLeft, ChevronRight, History, RefreshCw, Trophy, X } from '@lucide/vue';
-import { signed } from '../cards';
-import type { LeaderboardPlayer, MatchHistory, Panel } from '../types';
+import { modeNames, signed } from '../cards';
+import TransferList from './TransferList.vue';
+import type { GameState, LeaderboardPlayer, MatchHistory, Panel, ScoreTotal } from '../types';
 
-const props = defineProps<{ panel: Panel; token: string }>();
+const props = defineProps<{
+  panel: Panel;
+  token: string;
+  players: ScoreTotal[];
+  seat: number | null;
+  tribute: GameState['tribute'];
+}>();
 const emit = defineEmits<{ close: []; leave: [] }>();
-const titles = { rules: '玩法说明', records: '对局记录', leaderboard: '积分榜', leave: '离开牌局？' };
+const titles = { rules: '玩法说明', review: '本局换牌记录', records: '对局记录', leaderboard: '积分榜', leave: '离开牌局？' };
 const dialog = ref<HTMLDialogElement>();
 const leaders = shallowRef<LeaderboardPlayer[]>([]);
 const matches = shallowRef<MatchHistory[]>([]);
@@ -50,13 +57,27 @@ onUnmounted(() => controller?.abort());
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="panel-title" @cancel.prevent="emit('close')" @click.self="emit('close')">
+  <dialog ref="dialog" :class="{ 'review-dialog': panel === 'review' }" aria-labelledby="panel-title" @cancel.prevent="emit('close')" @click.self="emit('close')">
     <section class="paper modal">
       <header>
         <h2 id="panel-title">{{ titles[panel] }}</h2>
         <button v-if="panel === 'leaderboard'" aria-label="刷新积分榜" :disabled="loading" @click="load"><RefreshCw :size="18" /></button>
         <button aria-label="关闭" @click="emit('close')"><X :size="22" /></button>
       </header>
+      <component
+        :is="panel === 'rules' ? 'details' : 'article'"
+        v-if="(panel === 'review' || panel === 'rules') && tribute && seat !== null" class="review"
+      >
+        <summary v-if="panel === 'rules'">本局换牌记录</summary>
+        <section>
+          <h3>贡牌</h3>
+          <TransferList :transfers="tribute.gifts" :players="players" :seat="seat" />
+        </section>
+        <section>
+          <h3>还贡</h3>
+          <TransferList :transfers="tribute.returns" :players="players" :seat="seat" />
+        </section>
+      </component>
       <div v-if="panel === 'leave'" class="confirm">
         <p>离开后将由系统托管，本局仍按原规则结算。</p>
         <div><button class="secondary" @click="emit('close')">继续游戏</button>
@@ -65,6 +86,8 @@ onUnmounted(() => controller?.abort());
       <article v-else-if="panel === 'rules'" class="instructions">
         <h3>四人一副牌</h3>
         <p>去掉大小王，每人 13 张。持有 ♦4 的人先出，首手须带 ♦4。逆时针轮流出牌，跟牌时可以不出。其他人都不出，最后出牌的人重新领出，已出完则轮到下一家。</p>
+        <p>轻点选牌，也可以按住手牌左右滑动连选，回滑缩小范围。从已选牌开始滑动可取消选择。一次最多选 5 张。</p>
+        <p>叫牌、出牌、还贡和每次选牌各有 30 秒。要不起时 5 秒后自动过牌。</p>
         <h3>怎么管牌</h3>
         <p>点数从大到小为 3、2、A、K、Q、J、10 至 4。花色从大到小为 ♠、♥、♣、♦。</p>
         <p>单张须同花色点数更大，或同点数花色更大。对子先比点数，再比最大花色。三张和四张各自只比点数。跟牌张数须相同。</p>
@@ -72,8 +95,15 @@ onUnmounted(() => controller?.abort());
         <h3>打花 · 个人战</h3>
         <p>按出完顺序，依次得 +4、+2、−2、−4 分。</p>
         <h3>打朋友 · 暗队友</h3>
-        <p>首家先叫一张 4 至 10 的牌，持牌人是暗队友。叫牌打出后公开身份。队友名次为 1、2 时各得 4 分，1、3 各得 2 分，1、4 或 2、3 得 0 分，另外一队得相反分数。</p>
+        <p>首家先叫一张 4 至 10 的牌，不能叫 ♦4。持牌人是暗队友。叫牌打出后公开身份。队友名次为 1、2 时各得 4 分，1、3 各得 2 分，1、4 或 2、3 得 0 分，另外一队得相反分数。同队包揽前两名立即结束，另两人不分名次。</p>
         <p>叫到自己的牌即独打。自己第一个出完得 12 分，否则扣 12 分，对方三人平分相反分数。</p>
+        <h3>积分-打朋友</h3>
+        <p>按上面的名次和独打规则计分。下一局重新发牌，直接叫牌。</p>
+        <h3>贡牌-打朋友</h3>
+        <p>计分相同。原桌再来一局时，先换牌，再由持 ♦4 的人重新叫牌组队。首局和头包尾（第一、第四同队）免贡。</p>
+        <p>双贡（第一、第二同队）时，两位输家各贡最大的 2 张。四张从大到小排列，第一名拿第 1、3 张，第二名拿第 2、4 张。单贡（第一、第三同队）时，各贡最大的一张，第一名拿大的，第三名拿小的。</p>
+        <p>独打赢，另三人各贡最大的 2 张。独打输，独打者贡最大的 6 张，由第一名、另两位赢家按剩牌从少到多轮选两轮。同张数从第一名的下家起按出牌顺序排。</p>
+        <p>收几张就自选还几张，可还刚收到的牌，不能还 ♦4。按每位贡牌者的最大贡牌从大到小轮选还贡牌，每轮每人一张。只有一位贡牌者时直接收齐。</p>
         <p>测试房和有机器人的牌局不计入总分与战绩。</p>
       </article>
       <div v-else-if="loading || failed" class="empty" role="status">
@@ -91,22 +121,22 @@ onUnmounted(() => controller?.abort());
       </template>
       <template v-else-if="selected">
         <button class="detail-back" @click="selected = undefined"><ArrowLeft :size="16" />返回列表</button>
-        <p>房间 {{ selected.roomId }} · {{ date.format(new Date(selected.createdAt)) }}</p>
+        <p>{{ modeNames[selected.mode] }} · 房间 {{ selected.roomId }} · {{ date.format(new Date(selected.createdAt)) }}</p>
         <ol class="standings">
           <li v-for="player in selected.players" :key="player.seat">
-            <b>{{ player.rank }}</b><strong class="truncate">{{ player.nickname }}</strong>
+            <b :class="{ unfinished: !player.rank }">{{ player.rank ?? '未出完' }}</b><strong class="truncate">{{ player.nickname }}</strong>
             <span>{{ signed(player.scoreChange) }}</span>
           </li>
         </ol>
       </template>
       <div v-else-if="matches.length" class="matches">
         <button v-for="match in matches" :key="match.id" @click="selected = match">
-          <strong>{{ match.mode === 'dahua' ? '打花' : '打朋友' }}</strong>
+          <strong>{{ modeNames[match.mode] }}</strong>
           <small>{{ date.format(new Date(match.createdAt)) }}</small>
-          第{{ match.rank }}名 <b>{{ signed(match.scoreChange) }}</b><ChevronRight :size="16" />
+          <span>{{ match.rank ? '第' + match.rank + '名' : '未出完' }}</span> <b>{{ signed(match.scoreChange) }}</b><ChevronRight :size="16" />
         </button>
       </div>
-      <p v-else class="empty"><History />暂无对局记录<small>与三位好友完成正式牌局后可在这里查看</small></p>
+      <p v-else-if="panel === 'records'" class="empty"><History />暂无对局记录<small>与三位好友完成正式牌局后可在这里查看</small></p>
     </section>
   </dialog>
 </template>

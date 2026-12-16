@@ -6,6 +6,7 @@ import { GameDatabase } from './db';
 import type { GameMode } from './game';
 import { RoomManager, type RoomKind } from './room';
 import type { Card } from './rules';
+import type { TributeAction } from './tribute';
 
 type Ack = (response: Record<string, unknown>) => void;
 
@@ -53,9 +54,9 @@ export function createAppServer(options: AppServerOptions = {}) {
   const database = new GameDatabase(options.dbPath ?? process.env.DB_PATH);
   const rooms = new RoomManager(io, database, {
     callTimeoutMs: options.callTimeoutMs
-      ?? Number(process.env.CALL_TIMEOUT_MS ?? 60_000),
+      ?? Number(process.env.CALL_TIMEOUT_MS ?? 30_000),
     playTimeoutMs: options.playTimeoutMs
-      ?? Number(process.env.PLAY_TIMEOUT_MS ?? 15_000),
+      ?? Number(process.env.PLAY_TIMEOUT_MS ?? 30_000),
     quickPassTimeoutMs: options.quickPassTimeoutMs
       ?? Number(process.env.QUICK_PASS_TIMEOUT_MS ?? 5_000),
     botActionDelayMs,
@@ -153,6 +154,19 @@ export function createAppServer(options: AppServerOptions = {}) {
           throw new Error('牌面数据无效');
         }
         rooms.play(socket, payload.cards.map(({ r, s }) => ({ r, s })));
+        return { ok: true };
+      });
+    });
+
+    socket.on('game:exchange', (payload: { stage?: TributeAction; cards?: Card[] } = {}, ack?: Ack) => {
+      handleAction(ack, () => {
+        const { stage, cards } = payload;
+        if (stage !== 'take' && stage !== 'return' && stage !== 'pick') throw new Error('换牌操作无效');
+        if (!Array.isArray(cards) || cards.length < 1 || cards.length > 6
+          || cards.some(card => !Number.isInteger(card?.r) || !Number.isInteger(card?.s))) {
+          throw new Error('牌面数据无效');
+        }
+        rooms.exchangeCards(socket, stage, cards);
         return { ok: true };
       });
     });

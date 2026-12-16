@@ -187,7 +187,7 @@ export function findSmallestWinningPlay(
   return candidates[0] ?? null;
 }
 
-function byCard(a: Card, b: Card): number {
+export function byCard(a: Card, b: Card): number {
   return a.r - b.r || a.s - b.s;
 }
 

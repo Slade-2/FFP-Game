@@ -12,7 +12,7 @@ type Reply = ({ ok: true } & Partial<Session>) | { ok: false; error: string; tra
 
 function emptyGame(): GameState {
   return {
-    hand: [], turn: null, canRespond: null, calling: false, call: null, team: null,
+    hand: [], tribute: null, turn: null, canRespond: null, calling: false, call: null, team: null,
     deadline: null, rankings: [], result: null, rematch: null,
   };
 }
@@ -144,6 +144,11 @@ export function useGame() {
     // 服务端在 join 的应答前重放发牌和回合。先接收快照，不能依赖此时的本地座位。
     socket.on('game:deal', ({ cards }: { cards: Card[] }) => {
       Object.assign(game, emptyGame(), { hand: sortCards(cards) });
+    });
+    socket.on('game:hand', ({ cards }: { cards: Card[] }) => { game.hand = sortCards(cards); });
+    socket.on('game:tribute', (state: GameState['tribute']) => {
+      game.tribute = state;
+      game.deadline = null;
     });
     socket.on('game:call-request', () => { game.calling = true; });
     socket.on('game:call-result', (call: Card & { callerSeat: number; playedSeat?: number }) => {

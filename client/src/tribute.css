@@ -1,0 +1,200 @@
+.exchange {
+  --edge: clamp(12px, 2.5vw, 36px);
+  --space: clamp(12px, 2.3dvh, 24px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  width: min(100%, 1260px);
+  min-height: 100dvh;
+  padding: var(--top) max(var(--edge), var(--right)) max(var(--space), var(--bottom)) max(var(--edge), var(--left));
+  margin: auto;
+}
+.exchange .game-header { min-height: clamp(52px, 8dvh, 76px); padding: 0; }
+.exchange .stage-nav, .ledger header, .pending-player, .trade-action, .trade-prompt, .hand-grid {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.exchange .game-header .stage-nav { flex: 1; gap: 14px; margin-right: 90px; color: #b4cbc0; }
+.stage-nav b { padding: 6px 16px; border-radius: 24px; font-size: 16px; }
+.stage-nav b[aria-current] { background: var(--gold); color: #143f37; box-shadow: 0 2px 0 #b8874d; }
+.stage-nav .completed { color: #f7d490; }
+.trade-desk {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: center;
+  gap: clamp(18px, 2vw, 30px);
+  padding: 10px 0;
+}
+.ledger {
+  padding: clamp(20px, 2.8dvh, 30px) clamp(18px, 2.3vw, 36px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 36dvh;
+}
+.ledger.active { box-shadow: 0 0 24px #efc06a37, 0 4px 0 #c59655, 0 6px 0 #694f2d; }
+.ledger.active::before { border-color: #bd7c2e; }
+.ledger header {
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 0 4px 10px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid #d8c099;
+}
+.ledger h2 { color: var(--ink); font-size: 21px; margin-right: auto; flex: none; }
+.ledger.active h2 { color: var(--red); }
+.sequence { display: flex; align-items: center; min-width: 0; white-space: nowrap; gap: 4px; }
+.sequence .current { color: var(--red); font-weight: 700; }
+.preview { --w: min(3.2vw, 5.9dvh, 52px); display: flex; justify-content: center; gap: 6px; }
+.preview > span:not(.face) {
+  border: 1px dashed #c8b185;
+  color: #a98c5a;
+  border-radius: 5px;
+  width: var(--w);
+  height: calc(var(--w) * 1.41);
+  display: grid;
+  place-items: center;
+}
+.preview .face { animation: return-card .23s ease-out; }
+@keyframes return-card { from { transform: translateY(12px) scale(.85); opacity: .25; } }
+.ledger header + .transfer { margin-top: auto; }
+.ledger .transfer:last-child { margin-bottom: auto; }
+.pending-returns { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 10px; }
+.pending-player {
+  font-size: 14px;
+  gap: 8px;
+  color: var(--muted);
+  padding: 12px 6%;
+  border: 1px dashed #c8b185;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.pending-player strong { margin-right: auto; color: var(--ink); }
+.pending-player .portrait { width: 30px; }
+.trade-action { min-height: clamp(68px, 10dvh, 94px); gap: 24px; padding: 8px 0; }
+.trade-prompt { gap: 10px; font-weight: 550; font-size: 18px; color: var(--gold); min-width: 0; }
+.trade-action .primary { flex: none; width: 186px; min-height: 46px; font-size: 17px; }
+.trade-action .primary:disabled { background: #804532; box-shadow: none; color: #fff6dc; filter: none; }
+.trade-dock { container-type: inline-size; }
+.hand-grid {
+  --w: min(4.7cqw, 8.4dvh, 57px);
+  flex-wrap: wrap;
+  gap: min(.45cqw, 5px);
+  padding-top: 10px;
+}
+.trade-card {
+  min-height: calc(1.41 * var(--w));
+  position: relative;
+  transition: transform .16s;
+  animation: reveal .3s calc(var(--i) * 16ms) backwards;
+}
+.trade-card.received .face {
+  animation: receive .48s cubic-bezier(.25,.88,.32,1.2) backwards;
+  box-shadow: inset 0 0 0 2px #f2b944, 0 0 10px #f5c05861;
+}
+@keyframes receive {
+  from { transform: rotateY(85deg) scale(.8); opacity: .25; }
+  65% { box-shadow: inset 0 0 0 2px #ffd986, 0 0 18px #ffd986; }
+}
+.trade-card.locked .face { opacity: .64; }
+.trade-card.given .face {
+  background: #a1a9aa;
+  color: #374143;
+  box-shadow: inset 0 0 0 1px #d4dbdb66;
+  filter: grayscale(1);
+}
+.trade-card .lock {
+  position: absolute;
+  background: #173d35;
+  border-radius: 50%;
+  padding: 2px;
+  color: #ffda81;
+  height: 18px;
+  width: 18px;
+  right: -2px;
+  bottom: -3px;
+}
+.trade-card[aria-pressed=true] { transform: translateY(-9px); }
+.trade-card[aria-pressed=true] .face { box-shadow: inset 0 4px #5df4bf, 0 0 0 1px #5df4bf; background: #dfffee; }
+.review summary { cursor: pointer; font-weight: 650; padding: 10px; border-block: 1px solid var(--line); }
+.review h3 { font-size: 16px; margin: 12px 0 5px; color: #89521d; }
+.review-dialog { width: min(94vw, 920px); }
+.review-dialog header button:focus-visible {
+  border-radius: 50%;
+  outline: 2px solid #89521d;
+  outline-offset: -4px;
+}
+.review-dialog .review { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.review-dialog .review section { min-width: 0; }
+.review-dialog .review h3 {
+  margin-top: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+@media (orientation: portrait) and (max-width: 720px), (max-width: 540px) {
+  .review-dialog .review { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+@media (max-height: 700px), (max-width: 720px) {
+  .review-dialog .modal { padding: 14px 18px 18px; }
+  .review-dialog .modal header { margin-bottom: 6px; }
+  .review-dialog h2 { font-size: 25px; }
+  .review-dialog .review { gap: 10px; }
+  .review-dialog .review h3 { font-size: 14px; padding-bottom: 3px; margin-bottom: 3px; }
+}
+.paired .transfer { --w: min(5.2dvh, 46px); min-height: min(9.5dvh, 83px); }
+@media (max-width: 900px), (max-height: 620px) {
+  .exchange .room-code { display: none; }
+  .exchange .game-header .stage-nav { gap: 6px; margin-right: 0; }
+  .ledger header { font-size: 12px; padding-bottom: 5px; margin-bottom: 5px; }
+  .ledger h2 { font-size: 17px; }
+  .pending-player { font-size: 13px; padding: 6px 4%; }
+  .trade-action { gap: 14px; min-height: 56px; }
+  .trade-prompt { font-size: 15px; }
+  .trade-action .primary { width: 135px; min-height: 40px; font-size: 15px; }
+}
+@media (max-width: 720px) and (orientation: portrait), (max-width: 540px) {
+  .exchange { --edge: 10px; --space: 12px; }
+  .exchange .game-header { gap: 3px; min-height: 48px; }
+  .exchange .game-header .stage-nav { gap: 1px; }
+  .stage-nav b { padding: 4px 9px; font-size: 13px; }
+  .trade-desk { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 4px 0 8px; }
+  .ledger { --inset: 6px; padding: 11px 16px; min-height: 18dvh; }
+  .ledger header { margin-bottom: 3px; }
+  .pending-returns { gap: 4px; }
+  .pending-player .portrait { width: 22px; }
+  .trade-action { gap: 8px; min-height: 52px; padding: 4px 0; }
+  .trade-prompt { font-size: 14px; gap: 4px; }
+  .trade-action .primary { width: 116px; font-size: 14px; }
+  .preview { --w: min(8vw, 4.5dvh); }
+  .paired .transfer { --w: min(3.35dvh, 34px); min-height: min(5.55dvh, 58px); }
+  .paired .ledger { min-height: 21dvh; }
+  .paired .hand-grid:not(.short) { --w: min(11vw, 6.5dvh); }
+  .hand-grid.short { --w: min(6.35vw, 5dvh); }
+  .hand-grid { --w: min(8.65vw, 5.9dvh); gap: 7px 3px; padding-top: 7px; }
+  .trade-card[aria-pressed=true] { transform: translateY(-4px); }
+}
+@media (max-width: 720px) and (max-height: 810px), (max-height: 540px) and (orientation: landscape) {
+  .exchange { --edge: 8px; --space: 7px; }
+  .exchange .game-header { min-height: 36px; }
+  .exchange .game-header button { width: 32px; height: 32px; }
+  .stage-nav b { padding: 3px 7px; font-size: 12px; }
+  .trade-desk { gap: 10px; padding-block: 3px 6px; }
+  .ledger { --inset: 5px; padding: 9px 11px; border-radius: 16px; }
+  .ledger::before { border-radius: 11px; }
+  .ledger header { margin-bottom: 2px; padding-bottom: 2px; font-size: 11px; }
+  .ledger h2 { font-size: 14px; }
+  .pending-player { padding-block: 3px; }
+  .pending-player .portrait { width: 18px; }
+  .pending-returns { gap: 4px; }
+  .trade-action { min-height: 41px; padding: 3px 0; gap: 7px; }
+  .trade-action .primary { font-size: 13px; min-height: 34px; width: 108px; }
+  .trade-prompt { font-size: 12px; gap: 3px; }
+  .hand-grid { padding-top: 5px; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .paired .transfer { min-height: min(9dvh, 44px); }
+  .hand-grid { --w: min(4.7cqw, 8.8dvh); }
+  .trade-card[aria-pressed=true] { transform: translateY(-5px); }
+}

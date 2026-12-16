@@ -25,7 +25,7 @@ export interface MatchRecord {
 export interface MatchHistoryDetailPlayer {
   seat: number;
   nickname: string;
-  rank: number;
+  rank: number | null;
   scoreChange: number;
 }
 
@@ -34,7 +34,7 @@ export interface MatchHistoryRecord {
   roomId: string;
   mode: GameMode;
   createdAt: string;
-  rank: number;
+  rank: number | null;
   scoreChange: number;
   rankings: number[];
   scoreChanges: number[];
@@ -172,14 +172,14 @@ export class GameDatabase {
           roomId: row.room_id,
           mode: row.mode,
           createdAt: row.created_at,
-          rank: rankings.indexOf(own.seat) + 1,
+          rank: rankings.indexOf(own.seat) + 1 || null,
           scoreChange: scoreChanges[own.seat] ?? 0,
           rankings,
           scoreChanges,
           players: players.map((player) => ({
             seat: player.seat,
             nickname: player.nickname,
-            rank: rankings.indexOf(player.seat) + 1,
+            rank: rankings.indexOf(player.seat) + 1 || null,
             scoreChange: scoreChanges[player.seat] ?? 0,
           })),
         });

@@ -51,10 +51,24 @@ function runSingleCardGame(engine: GameEngine): void {
 }
 
 describe('M4 打朋友叫牌与结算', () => {
+  it.each(['dapengyou', 'tribute'] as const)('%s 只有方块4不能叫，首手仍须带方块4', mode => {
+    for (const target of [{ r: 0, s: 1 }, { r: 1, s: 0 }]) {
+      const engine = new GameEngine(players, mode, { rng: seededRandom() });
+      engine.start();
+      const seat = engine.currentSeat;
+      expect(() => engine.call(seat, 0, 0)).toThrow('不能叫方块4');
+      expect(engine.phase).toBe('calling');
+      engine.call(seat, target.r, target.s);
+      const other = engine.getHand(seat)[1];
+      expect(() => engine.play(seat, [other])).toThrow('首手必须包含方块4');
+      engine.play(seat, [{ r: 0, s: 0 }]);
+    }
+  });
+
   it('叫到自己的牌进入 1v3，公开报文不含队友或独打标记', () => {
     const { engine, events } = createEngine();
     const callerSeat = engine.currentSeat;
-    const ownCallable = engine.getHand(callerSeat).find((card) => card.r <= 6);
+    const ownCallable = engine.getHand(callerSeat).find((card) => card.r > 0 && card.r <= 6);
     expect(ownCallable).toBeDefined();
 
     expect(events.some((event) => (
@@ -99,7 +113,7 @@ describe('M4 打朋友叫牌与结算', () => {
   it('1v3 中叫牌人先出完立即按 +12 结算', () => {
     const { engine, events } = createEngine();
     const callerSeat = engine.currentSeat;
-    const ownCallable = engine.getHand(callerSeat).find((card) => card.r <= 6) as Card;
+    const ownCallable = engine.getHand(callerSeat).find((card) => card.r > 0 && card.r <= 6) as Card;
     engine.call(callerSeat, ownCallable.r, ownCallable.s);
     runSingleCardGame(engine);
 

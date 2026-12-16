@@ -7,21 +7,30 @@ import CardView from './CardView.vue';
 
 const props = defineProps<{ hand: Card[]; deadline: number | null; busy: boolean }>();
 defineEmits<{ call: [card: Card] }>();
-const choice = ref({ r: 0, s: 0 });
+const choice = ref({ r: 0, s: 1 });
 const solo = computed(() => props.hand.some(card => cardKey(card) === cardKey(choice.value)));
+
+function selectRank(rank: number) {
+  choice.value.r = rank;
+  if (rank === 0 && choice.value.s === 0) choice.value.s = 1;
+}
 </script>
 
 <template>
   <section class="call-panel paper" aria-label="叫牌">
-    <div class="call-heading"><h2>叫一张牌</h2><Countdown v-if="deadline" :deadline="deadline" /></div>
+    <div class="call-heading">
+      <h2>叫一张牌</h2><small>不能叫 ♦4</small>
+      <Countdown v-if="deadline" :deadline="deadline" />
+    </div>
     <div class="rank-picker">
       <button
-        v-for="(_, i) in 7" :key="i" :aria-pressed="choice.r === i" @click="choice.r = i"
+        v-for="(_, i) in 7" :key="i" :aria-pressed="choice.r === i" @click="selectRank(i)"
       >{{ RANK_LABELS[i] }}</button>
     </div>
     <div class="suit-picker">
       <button
         v-for="(suit, i) in SUIT_LABELS" :key="i" :class="{ red: i % 2 === 0 }"
+        :disabled="choice.r === 0 && i === 0"
         :aria-label="SUIT_NAMES[i]" :aria-pressed="choice.s === i" @click="choice.s = i"
       >{{ suit }}</button>
     </div>

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { BookOpen, History, Trophy, WifiOff } from '@lucide/vue';
 import Lobby from './components/Lobby.vue';
+import TributeTable from './components/TributeTable.vue';
 import GameTable from './components/GameTable.vue';
 import PanelDialog from './components/PanelDialog.vue';
 import Results from './components/Results.vue';
@@ -15,20 +16,34 @@ const {
 const panel = ref<Panel | null>(null);
 const playing = computed(() => room.value && room.value.phase !== 'waiting' && seat.value !== null);
 const busy = computed(() => !connected.value || pending.value);
-watch(() => game.result, () => { panel.value = null; });
+const finishing = ref(false);
+watch(() => game.result, (result, _, onCleanup) => {
+  panel.value = null;
+  // 只有现场收官才停留在牌桌，重连已结算的牌局直接显示结果。
+  finishing.value = Boolean(result?.lastPlay && game.turn);
+  if (finishing.value) {
+    const timer = window.setTimeout(() => { finishing.value = false; }, 2400);
+    onCleanup(() => window.clearTimeout(timer));
+  }
+});
 watch(playing, () => { panel.value = null; });
 </script>
 
 <template>
   <div class="app-shell" :class="{ playing }">
     <template v-if="playing && room && seat !== null">
+      <TributeTable
+        v-if="room.phase === 'tribute' && game.tribute" :room="room" :seat="seat" :hand="game.hand"
+        :state="game.tribute" :deadline="game.deadline" :busy="busy" @act="act" @panel="panel = $event"
+      />
       <GameTable
-        v-if="!game.result" :room="room" :seat="seat" :game="game" :busy="busy"
-        @act="act" @panel="panel = $event" @notify="notify"
+        v-else-if="!game.result || finishing" :room="room" :seat="seat" :game="game" :busy="busy"
+        @act="act" @panel="panel = $event" @notify="notify" @settle="finishing = false"
       />
       <Results
         v-else :room="room" :seat="seat" :result="game.result" :rematch="game.rematch"
-        :busy="busy" @vote="act('game:rematch', { vote: $event })" @leave="leave" @records="panel = 'records'"
+        :busy="busy" :has-review="game.tribute?.stage === 'done'" @review="panel = 'review'"
+        @vote="act('game:rematch', { vote: $event })" @leave="leave" @records="panel = 'records'"
       />
     </template>
     <template v-else>
@@ -48,8 +63,8 @@ watch(playing, () => { panel.value = null; });
       />
     </template>
     <PanelDialog
-      v-if="panel" :panel="panel" :token="token" @close="panel = null"
-      @leave="panel = null; leave()"
+      v-if="panel" :panel="panel" :token="token" :seat="seat" :tribute="game.tribute"
+      :players="game.result?.totals ?? room?.players ?? []" @close="panel = null" @leave="panel = null; leave()"
     />
     <div v-if="!connected" class="notice reconnect" role="status">
       <WifiOff :size="18" />正在连接牌桌…<button @click="reconnect">重试</button>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { ArrowLeft, ArrowRight, Bot, Check, Copy, Hash, Plus, UserRound } from '@lucide/vue';
+import { modeNames } from '../cards';
 import { entry } from '../socket';
 import type { GameMode, RoomState } from '../types';
 
@@ -20,7 +21,8 @@ const emit = defineEmits<{
 }>();
 const modes = [
   { key: 'dahua', title: '打花', subtitle: '个人战', suits: ['♠'] },
-  { key: 'dapengyou', title: '打朋友', subtitle: '暗队友', suits: ['♣', '♥'] },
+  { key: 'dapengyou', title: '积分', subtitle: '打朋友', suits: ['♣', '♥'] },
+  { key: 'tribute', title: '贡牌', subtitle: '打朋友', suits: ['♠', '♦'] },
 ] as const;
 const mode = ref<GameMode>('dahua');
 const withBots = ref(false);
@@ -89,7 +91,7 @@ async function copyLink() {
           <legend>选择玩法</legend>
           <div class="mode-picker">
             <button
-              v-for="item in modes" :key="item.key" :aria-pressed="mode === item.key"
+              v-for="item in modes" :key="item.key" :aria-label="item.key === 'dahua' ? undefined : modeNames[item.key]" :aria-pressed="mode === item.key"
               :class="{ chosen: mode === item.key }" @click="mode = item.key"
             >
               <span class="mini-deck" aria-hidden="true">
@@ -122,7 +124,7 @@ async function copyLink() {
       <section v-else class="paper room-panel">
         <div class="room-top">
           <button class="back" aria-label="返回大厅" @click="emit('leave')"><ArrowLeft /></button>
-          <span>{{ room.mode === 'dahua' ? '打花' : '打朋友' }} · {{ room.players.length }}/4 人</span>
+          <span>{{ modeNames[room.mode] }} · {{ room.players.length }}/4 人</span>
         </div>
         <h1>房间 <b>{{ room.roomId }}</b></h1>
         <button class="copy" @click="copyLink"><Copy :size="16" />复制邀请链接</button>

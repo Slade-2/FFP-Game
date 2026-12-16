@@ -1,4 +1,6 @@
-export type GameMode = 'dahua' | 'dapengyou';
+import type { TributePlan, TributeState } from '../../server/tribute';
+
+export type GameMode = 'dahua' | 'dapengyou' | 'tribute';
 
 export interface Card {
   r: number;
@@ -20,7 +22,7 @@ export interface RoomState {
   kind: 'normal' | 'test';
   testing?: boolean;
   hostSeat: number;
-  phase: 'waiting' | 'calling' | 'playing' | 'over';
+  phase: 'waiting' | 'tribute' | 'calling' | 'playing' | 'over';
   players: PublicPlayer[];
 }
 
@@ -44,6 +46,10 @@ export interface ScoreTotal {
 }
 
 export interface GameOver {
+  lastPlay: TablePlay;
+  nextTribute: TributePlan | null;
+  remainingHands: Card[][];
+  rankedCount: number;
   rankings: number[];
   scoreChanges?: number[];
   totals?: ScoreTotal[];
@@ -67,7 +73,7 @@ export interface RematchState {
 export interface MatchHistoryPlayer {
   seat: number;
   nickname: string;
-  rank: number;
+  rank: number | null;
   scoreChange: number;
 }
 
@@ -76,7 +82,7 @@ export interface MatchHistory {
   roomId: string;
   mode: GameMode;
   createdAt: string;
-  rank: number;
+  rank: number | null;
   scoreChange: number;
   rankings: number[];
   scoreChanges: number[];
@@ -101,6 +107,7 @@ export interface Team {
 
 export interface GameState {
   hand: Card[];
+  tribute: TributeState | null;
   turn: Turn | null;
   canRespond: boolean | null;
   calling: boolean;
@@ -112,4 +119,4 @@ export interface GameState {
   rematch: RematchState | null;
 }
 
-export type Panel = 'leaderboard' | 'records' | 'rules' | 'leave';
+export type Panel = 'leaderboard' | 'records' | 'rules' | 'review' | 'leave';

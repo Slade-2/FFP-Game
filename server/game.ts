@@ -1,5 +1,6 @@
 import {
   beats,
+  byCard,
   detect,
   findSmallestWinningPlay,
   type Card,
@@ -7,9 +8,10 @@ import {
   type PlayType,
 } from './rules';
 import { scoreDahua, scoreDapengyou, scoreSolo } from './scoring';
+import { planTribute, TributeExchange, type TributeAction, type TributePlan } from './tribute';
 
-export type GameMode = 'dahua' | 'dapengyou';
-export type GamePhase = 'calling' | 'playing' | 'over';
+export type GameMode = 'dahua' | 'dapengyou' | 'tribute';
+export type GamePhase = 'tribute' | 'calling' | 'playing' | 'over';
 
 export interface GamePlayer {
   seat: number;
@@ -31,7 +33,11 @@ export interface TableAction {
 
 export interface GameResult {
   rankings: number[];
+  rankedCount: number;
   scoreChanges: number[];
+  remainingHands: Card[][];
+  lastPlay: TablePlay;
+  nextTribute: TributePlan | null;
 }
 
 export type GameEmitter = (
@@ -71,6 +77,7 @@ export class GameEngine {
   private callerSeat: number | null = null;
   private teammateSeat: number | null = null;
   private selfCall = false;
+  private exchange: TributeExchange | null = null;
 
   constructor(
     players: GamePlayer[],
@@ -90,23 +97,66 @@ export class GameEngine {
     this.emitEvent = options.emit ?? (() => undefined);
   }
 
-  start(): void {
+  start(plan?: TributePlan | null): void {
     const deck = this.createDeck();
     this.shuffle(deck);
     for (let seat = 0; seat < 4; seat += 1) {
       this.hands[seat] = deck
         .slice(seat * HAND_SIZE, (seat + 1) * HAND_SIZE)
-        .sort((a, b) => a.r - b.r || a.s - b.s);
+        .sort(byCard);
       this.tableActions[seat] = null;
     }
 
-    this.currentSeat = this.findDiamondFourHolder();
     this.emit('game:start', { mode: this.mode });
     for (let seat = 0; seat < 4; seat += 1) {
       this.emit('game:deal', { cards: this.getHand(seat) }, seat);
     }
 
-    if (this.mode === 'dapengyou') {
+    if (this.mode === 'tribute' && plan) {
+      this.phase = 'tribute';
+      this.exchange = new TributeExchange(plan, this.hands);
+      this.emitTribute();
+      return;
+    }
+    this.beginPlay();
+  }
+
+  get tribute() {
+    return this.exchange?.state ?? null;
+  }
+
+  advanceTribute(): void {
+    if (this.phase !== 'tribute' || !this.exchange) throw new Error('当前不在换牌阶段');
+    if (this.exchange.state.stage === 'done') {
+      this.beginPlay();
+      return;
+    }
+    this.exchange.open();
+    this.emitTribute();
+  }
+
+  exchangeCards(seat: number, stage: TributeAction, cards: Card[]): void {
+    if (this.phase !== 'tribute' || !this.exchange) throw new Error('当前不在换牌阶段');
+    this.exchange.act(seat, stage, cards);
+    this.emitTribute();
+  }
+
+  autoExchange(seat: number): void {
+    if (this.phase !== 'tribute' || !this.exchange?.actors.includes(seat)) return;
+    this.exchange.auto(seat);
+    this.emitTribute();
+  }
+
+  private emitTribute(): void {
+    for (let seat = 0; seat < 4; seat++) {
+      this.emit('game:hand', { cards: this.getHand(seat) }, seat);
+    }
+    this.emit('game:tribute', { ...this.tribute });
+  }
+
+  private beginPlay(): void {
+    this.currentSeat = this.findDiamondFourHolder();
+    if (this.mode !== 'dahua') {
       this.phase = 'calling';
       this.emit('game:call-request', {}, this.currentSeat);
       return;
@@ -235,7 +285,7 @@ export class GameEngine {
   }
 
   call(seat: number, rank: number, suit: number): void {
-    if (this.mode !== 'dapengyou') {
+    if (this.mode === 'dahua') {
       throw new Error('当前玩法无需叫牌');
     }
     if (this.phase !== 'calling') {
@@ -249,6 +299,9 @@ export class GameEngine {
     }
     if (!Number.isInteger(suit) || suit < 0 || suit > 3) {
       throw new Error('花色无效');
+    }
+    if (rank === 0 && suit === 0) {
+      throw new Error('不能叫方块4');
     }
 
     const card: Card = { r: rank, s: suit };
@@ -338,7 +391,7 @@ export class GameEngine {
       rank: this.rankings.length,
     });
 
-    if (this.mode === 'dapengyou' && this.selfCall) {
+    if (this.selfCall) {
       if (this.callerSeat === null) {
         throw new Error('对局状态异常：缺少叫牌人');
       }
@@ -348,36 +401,36 @@ export class GameEngine {
       return;
     }
 
-    if (this.rankings.length === 3) {
-      const lastSeat = [...this.playing][0];
-      if (lastSeat !== undefined) {
-        this.rankings.push(lastSeat);
-      }
-      if (this.mode === 'dapengyou') {
-        if (this.callerSeat === null || this.teammateSeat === null) {
-          throw new Error('对局状态异常：缺少队伍信息');
-        }
-        this.complete(
-          [...this.rankings],
-          scoreDapengyou(this.rankings, this.callerSeat, this.teammateSeat),
-        );
-        return;
-      }
-      this.complete([...this.rankings], scoreDahua(this.rankings));
+    if (this.rankings.length === 3) this.rankings.push(...this.playing);
+    if (this.mode === 'dahua') {
+      if (this.rankings.length === 4) this.complete([...this.rankings], scoreDahua(this.rankings));
+      return;
     }
+    if (this.rankings.length < 2) return;
+    if (this.callerSeat === null || this.teammateSeat === null) {
+      throw new Error('对局状态异常：缺少队伍信息');
+    }
+    const onCallingTeam = (s: number) => s === this.callerSeat || s === this.teammateSeat;
+    if (this.rankings.length === 2 && onCallingTeam(this.rankings[0]) !== onCallingTeam(seat)) return;
+
+    // 同队包揽前两名时，剩余座位只用于计算分数，不再区分三、四名。
+    const order = this.rankings.length === 2 ? [...this.rankings, ...this.playing] : [...this.rankings];
+    this.complete(order, scoreDapengyou(order, this.callerSeat, this.teammateSeat));
   }
 
   private complete(rankings: number[], scoreChanges: number[]): void {
+    if (!this.currentTable) throw new Error('对局状态异常：缺少最后一手牌');
     this.phase = 'over';
-    this.currentTable = null;
     this.result = {
       rankings,
+      rankedCount: this.rankings.length,
       scoreChanges,
+      remainingHands: this.hands.map((_, seat) => this.getHand(seat)),
+      lastPlay: this.currentTable,
+      nextTribute: this.mode === 'tribute' ? planTribute(rankings, scoreChanges, this.getCardCounts()) : null,
     };
-    this.emit('game:over', {
-      rankings,
-      scoreChanges,
-    });
+    this.currentTable = null;
+    this.emit('game:over', { ...this.result });
   }
 
   private buildSoloResultRankings(winnerSeat: number, callerSeat: number): number[] {
