@@ -29,8 +29,13 @@ function once<T>(socket: Socket, event: string): Promise<T> {
   return new Promise(resolve => socket.once(event, resolve));
 }
 
-async function connect(entry = 'normal') {
-  const socket = io(url, { transports: ['websocket'], forceNew: true, query: { entry } });
+async function connect(entry = 'normal', ip?: string) {
+  const socket = io(url, {
+    transports: ['websocket'],
+    forceNew: true,
+    query: { entry },
+    ...(ip ? { extraHeaders: { 'x-forwarded-for': ip } } : {}),
+  });
   clients.push(socket);
   await once(socket, 'connect');
   return socket;
@@ -376,9 +381,11 @@ describe('德州房主调整机器人', () => {
     const [host, peer] = seats;
     expect((await send(peer, 'holdem:add-bot')).ok).toBe(false);
     for (let bot = 0; bot < 4; bot++) {
-      const update = once<{ players: { isBot: boolean }[] }>(host, 'room:state');
+      const update = once<{ players: { isBot: boolean; nickname: string }[] }>(host, 'room:state');
       expect((await send(host, 'holdem:add-bot')).ok).toBe(true);
-      expect((await update).players.filter(p => p.isBot)).toHaveLength(bot + 1);
+      const bots = (await update).players.filter(p => p.isBot);
+      expect(bots).toHaveLength(bot + 1);
+      expect(bots.every(p => p.nickname.startsWith('AI·'))).toBe(true);
     }
     expect((await send(host, 'holdem:add-bot')).ok).toBe(false);
     expect((await send(peer, 'holdem:remove-bot', { seat: 2 })).ok).toBe(false);
@@ -434,7 +441,9 @@ describe('德州房主调整机器人', () => {
       else {
         expect(matches).toMatchObject([{ playerCount: 2, rank: row.humanRank, scoreChange: row.scoreChange }]);
         expect(matches[0].players.some(p => p.seat === n)).toBe(false);
-        expect(server.database.authenticate(tokens[row.seat])!.score).toBe(row.scoreChange);
+        const stored = server.database.authenticate(tokens[row.seat])!;
+        expect(stored.score).toBe(row.scoreChange);
+        expect(server.database.stats(stored).firsts).toBe(row.rank === 1 ? 1 : 0);
       }
     }
   });
@@ -563,9 +572,9 @@ describe('观战与互动隔离', () => {
     }
   });
 
-  it('全桌互动上限、切换连接与冷却恢复均不改变德州行动编号和截止时间', async () => {
+  it('观战互动上限与真人隔离、切换连接与冷却恢复均不改变德州行动编号和截止时间', async () => {
     const { seats, tokens, roomId } = await room(2);
-    const spectators = await Promise.all(Array.from({ length: 6 }, () => connect()));
+    const spectators = await Promise.all(Array.from({ length: 4 }, (_, i) => connect('normal', `10.0.1.${i + 1}`)));
     const watch = { roomId, nickname: '围观', spectator: true };
     for (const spectator of spectators) await send(spectator, 'room:join', watch);
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -577,16 +586,75 @@ describe('观战与互动隔离', () => {
     await send(replacement, 'room:join', { roomId, playerToken: tokens[0] });
     expect((await replay).turnId).toBe(before.turnId);
     expect((await send(replacement, 'interaction:throw', data)).error).toContain('秒再互动');
-    for (const watcher of spectators.slice(0, 5)) {
+    for (const watcher of spectators.slice(0, 3)) {
       expect((await send(watcher, 'interaction:throw', data)).ok).toBe(true);
     }
-    expect((await send(spectators[5], 'interaction:throw', data)).error).toContain('互动太多');
+    expect((await send(spectators[3], 'interaction:throw', data)).error).toContain('互动太多');
+    // 观战席满额时仍不阻塞在座真人发起互动
+    expect((await send(seats[1], 'interaction:throw', { roomId, target: 0, kind: 'egg' })).ok).toBe(true);
     vi.advanceTimersByTime(4000);
-    expect((await send(spectators[5], 'interaction:throw', data)).ok).toBe(true);
+    expect((await send(spectators[3], 'interaction:throw', data)).ok).toBe(true);
     expect((await send(replacement, 'interaction:throw', data)).ok).toBe(true);
     const after = state(replacement);
     await send(replacement, 'room:join', { roomId, playerToken: tokens[0] });
     expect(await after).toMatchObject({ turnId: before.turnId, deadline: before.deadline, actor: before.actor });
+  });
+
+  it('匿名观战重连或多连接不能绕过互动冷却与聊天限流，且不挤占真人额度', async () => {
+    const { seats, roomId } = await room(2);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    await start(seats);
+    const ip = '10.0.9.9';
+    const g1 = await connect('normal', ip);
+    const g2 = await connect('normal', ip);
+    expect((await send(g1, 'room:join', { roomId, nickname: '游客A', spectator: true })).ok).toBe(true);
+    expect((await send(g2, 'room:join', { roomId, nickname: '游客B', spectator: true })).ok).toBe(true);
+    const data = { roomId, target: 1, kind: 'water' };
+    expect((await send(g1, 'interaction:throw', data)).ok).toBe(true);
+    // 同来源第二连接不能再扔
+    expect((await send(g2, 'interaction:throw', data)).error).toContain('秒再互动');
+    // 断开重连也不能重置互动冷却
+    g1.disconnect();
+    const g3 = await connect('normal', ip);
+    expect((await send(g3, 'room:join', { roomId, nickname: '游客C', spectator: true })).ok).toBe(true);
+    expect((await send(g3, 'interaction:throw', data)).error).toContain('秒再互动');
+    // 聊天限流同样跨重连生效
+    for (let i = 0; i < 4; i++) {
+      expect((await send(g3, 'chat:send', { roomId, text: '刷屏' + i })).ok).toBe(true);
+    }
+    g3.disconnect();
+    const g4 = await connect('normal', ip);
+    expect((await send(g4, 'room:join', { roomId, nickname: '游客D', spectator: true })).ok).toBe(true);
+    expect((await send(g4, 'chat:send', { roomId, text: '第五条' })).error).toContain('发送太快');
+    // 真人互动不受匿名多连接影响
+    expect((await send(seats[0], 'interaction:throw', data)).ok).toBe(true);
+  });
+
+  it('同账号多标签页观战自动顶替旧观战页，入座后自动退出观战且不再保留双角色', async () => {
+    const { seats, roomId } = await room(1);
+    const creator = await connect();
+    const { playerToken } = await send(creator, 'room:create', { nickname: '双端号' });
+    await send(creator, 'room:leave');
+    const tab1 = await connect();
+    const tab2 = await connect();
+    expect((await send(tab1, 'room:join', { roomId, nickname: '双端号', spectator: true, playerToken })).ok).toBe(true);
+    const replaced1 = once(tab1, 'room:replaced');
+    const stateAfterSecondWatch = once<{ spectatorCount: number }>(seats[0], 'room:state');
+    expect((await send(tab2, 'room:join', { roomId, nickname: '双端号', spectator: true, playerToken })).ok).toBe(true);
+    await replaced1;
+    expect((await stateAfterSecondWatch).spectatorCount).toBe(1);
+    expect((await send(tab1, 'chat:send', { roomId, text: '旧观战' })).ok).toBe(false);
+    // 另一标签页直接以同一账号入座时，现有观战标签页自动被踢出观战席
+    const tab3 = await connect();
+    const replaced2 = once(tab2, 'room:replaced');
+    const stateAfterJoin = once<{ spectatorCount: number; players: { seat: number }[] }>(seats[0], 'room:state');
+    expect((await send(tab3, 'room:join', { roomId, nickname: '双端号', playerToken })).ok).toBe(true);
+    await replaced2;
+    const latest = await stateAfterJoin;
+    expect(latest.spectatorCount).toBe(0);
+    expect(latest.players).toHaveLength(2);
+    expect((await send(tab2, 'chat:send', { roomId, text: '残余观战' })).ok).toBe(false);
+    expect((await send(tab2, 'room:sit', { playerToken })).ok).toBe(false);
   });
 
   it('有身份的观众断线后不留座位，迁移后只有新设备能以原身份入座', async () => {

@@ -344,7 +344,7 @@ watch(() => mine.value?.rank, rank => {
         <PlayerAvatar v-else :seat="p.seat" :viewer="seat" :name="p.member.nickname" />
         <div class="seat-lines">
           <div class="seat-name">
-            <Bot v-if="p.member.isBot" :size="15" color="#f6d18b" aria-label="机器人" />
+            <span v-if="p.member.isBot" class="bot-tag" aria-label="机器人"><Bot :size="12" aria-hidden="true" />AI</span>
             <span class="truncate" :title="p.member.nickname">{{ p.member.nickname }}</span>
             <WifiOff v-if="!p.member.connected" aria-label="离线" :size="13" />
             <Countdown v-if="p.active" :deadline="state.deadline" />

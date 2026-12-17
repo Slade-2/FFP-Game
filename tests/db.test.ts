@@ -226,4 +226,40 @@ describe('迁移和历史战绩', () => {
     expect(db.stats(db.getOrCreatePlayer('no-games', '新玩家'))).toMatchObject({ winRate: 0, games: 0, recent: [] });
     db.close();
   });
+
+  it('混合德州机器人夺冠时，并列淘汰或仅获牌桌第二的真人均不计入第一名', () => {
+    const db = new GameDatabase(':memory:');
+    db.getOrCreatePlayer('h1', '真人甲');
+    db.getOrCreatePlayer('h2', '真人乙');
+    // 场景 1：机器人夺冠，两名真人同手淘汰并列（无 tableRank 的历史数据与带 tableRank 的新数据均覆盖）
+    db.recordMatch({
+      roomId: '2001', mode: 'holdem', rankings: [0, 1], scoreChanges: [0, 0, 0],
+      players: [
+        { seat: 0, token: 'h1', nickname: '真人甲', rank: 1 },
+        { seat: 1, token: 'h2', nickname: '真人乙', rank: 1 },
+      ],
+    });
+    // 场景 2：机器人夺冠，真人甲获牌桌第 2（humanRank = 1 得 +2 分），真人乙获牌桌第 3
+    db.recordMatch({
+      roomId: '2002', mode: 'holdem', rankings: [0, 1], scoreChanges: [2, -2, 0],
+      players: [
+        { seat: 0, token: 'h1', nickname: '真人甲', rank: 1, tableRank: 2 },
+        { seat: 1, token: 'h2', nickname: '真人乙', rank: 2, tableRank: 3 },
+      ],
+    });
+    expect(db.stats(db.authenticate('h1')!)).toMatchObject({ score: 2, games: 2, firsts: 0, winRate: 0 });
+    expect(db.stats(db.authenticate('h2')!)).toMatchObject({ score: -2, games: 2, firsts: 0, winRate: 0 });
+    expect(db.listMatches('h1')[0]).toMatchObject({ roomId: '2002', rank: 1, scoreChange: 2 });
+    // 场景 3：真人甲实际拿到牌桌第 1 名，正常计入第一名与胜率
+    db.recordMatch({
+      roomId: '2003', mode: 'holdem', rankings: [0, 1], scoreChanges: [2, -2, 0],
+      players: [
+        { seat: 0, token: 'h1', nickname: '真人甲', rank: 1 },
+        { seat: 1, token: 'h2', nickname: '真人乙', rank: 2, tableRank: 3 },
+      ],
+    });
+    expect(db.stats(db.authenticate('h1')!)).toMatchObject({ score: 4, games: 3, firsts: 1, winRate: 1 / 3 });
+    expect(db.stats(db.authenticate('h2')!)).toMatchObject({ score: -4, games: 3, firsts: 0, winRate: 0 });
+    db.close();
+  });
 });

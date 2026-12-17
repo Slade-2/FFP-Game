@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
+import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { Download, Hourglass, RefreshCw, Share2, X } from '@lucide/vue';
 import avatarUrl from '../art/players.webp';
 import { modeNames } from '../cards';
-import { renderReport, type Report } from '../report';
+import { renderReport, reportKey, type Report } from '../report';
 
 const props = defineProps<{ report: Report }>();
 const dialog = ref<HTMLDialogElement>();
@@ -13,41 +13,62 @@ const source = ref('');
 const file = shallowRef<File>();
 const shareable = ref(false);
 let mounted = true;
+let version = 0;
+
+watch(() => reportKey(props.report), () => {
+  version++;
+  generating.value = false;
+  failed.value = false;
+  source.value = '';
+  file.value = undefined;
+  shareable.value = false;
+  dialog.value?.close();
+});
+
 onBeforeUnmount(() => { mounted = false; });
 
 async function open() {
   if (generating.value) return;
+  const current = version;
+  const report = props.report;
   generating.value = true;
   failed.value = false;
   try {
     if (!source.value) {
       const avatars = new Image();
       avatars.src = avatarUrl;
-      await avatars.decode();
-      if (!mounted) return;
-      const blob = await renderReport(props.report, avatars);
-      if (!mounted) return;
+      await Promise.all([
+        avatars.decode(),
+        document.fonts?.ready
+          ? Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 300))])
+          : Promise.resolve(),
+      ]);
+      if (!mounted || current !== version) return;
+      const blob = await renderReport(report, avatars);
+      if (!mounted || current !== version) return;
       // 原生 img 可长按，图片留在本机。编码与读取异步执行，生成期间不占对局操作锁。
-      source.value = await new Promise<string>((resolve, reject) => {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       });
+      if (!mounted || current !== version) return;
+      source.value = dataUrl;
       // 部分内置浏览器有 File 但不支持文件分享，不能因此丢掉长按保存和下载入口。
       try {
-        file.value = new File([blob], modeNames[props.report.mode] + '-战报.png', { type: 'image/png' });
+        file.value = new File([blob], modeNames[report.mode] + '-战报.png', { type: 'image/png' });
         shareable.value = !!navigator.canShare?.({ files: [file.value] });
       } catch {
         shareable.value = false;
       }
     }
     await nextTick();
-    if (mounted && !document.querySelector('dialog[open]')) dialog.value?.showModal();
+    if (mounted && current === version && !document.querySelector('dialog[open]')) dialog.value?.showModal();
   } catch {
-    failed.value = true;
+    if (mounted && current === version) failed.value = true;
   } finally {
-    generating.value = false;
+    if (current === version) generating.value = false;
   }
 }
 

@@ -40,10 +40,11 @@ async function createHarness(options: {
   return harness;
 }
 
-async function connect(harness: ServerHarness): Promise<ClientSocket> {
+async function connect(harness: ServerHarness, ip?: string): Promise<ClientSocket> {
   const socket = createClient(harness.url, {
     transports: ['websocket'],
     forceNew: true,
+    ...(ip ? { extraHeaders: { 'x-forwarded-for': ip } } : {}),
   });
   harness.sockets.push(socket);
   await once(socket, 'connect');
@@ -205,9 +206,9 @@ describe('设备接管与公开战绩接口', () => {
     expect(h.appServer.database.authenticate(previous[loser])?.nickname).toBe('本地' + loser);
   });
 
-  it('连续错误与无效的新凭证都不会消耗有效的迁移码', async () => {
+  it('连续错误限流跨重连生效，且不会消耗有效的迁移码', async () => {
     const h = await createHarness();
-    const [old, receiver] = await Promise.all([connect(h), connect(h)]);
+    const [old, receiver] = await Promise.all([connect(h), connect(h, '10.0.0.1')]);
     const { playerToken } = await emitAck(old, 'room:create', { nickname: '原身份' });
     const { code } = await emitAck(old, 'identity:issue', { playerToken });
     const next = 't_' + '9'.repeat(64);
@@ -216,8 +217,29 @@ describe('设备接管与公开战绩接口', () => {
       expect((await emitAck(receiver, 'identity:bind', { code: '123', next })).error).toContain('格式错误');
     }
     expect((await emitAck(receiver, 'identity:bind', { code, next })).error).toContain('尝试次数过多');
+    // 同来源断开重连仍受 60 秒限流约束，不能通过新连接绕过
+    receiver.disconnect();
+    const sameIp = await connect(h, '10.0.0.1');
+    expect((await emitAck(sameIp, 'identity:bind', { code, next })).error).toContain('尝试次数过多');
     expect(h.appServer.database.authenticate(playerToken)?.nickname).toBe('原身份');
-    expect((await emitAck(await connect(h), 'identity:bind', { code, next })).ok).toBe(true);
+    // 其他设备仍可使用未被消耗的有效迁移码完成接管
+    expect((await emitAck(await connect(h, '10.0.0.2'), 'identity:bind', { code, next })).ok).toBe(true);
+  });
+
+  it('仅调用 identity:issue 而未先校验的大厅连接，在身份被接管时仍收到实时撤销通知', async () => {
+    const h = await createHarness();
+    const creator = await connect(h);
+    const { playerToken } = await emitAck(creator, 'room:create', { nickname: '仅发码' });
+    await emitAck(creator, 'room:leave', {});
+    creator.disconnect();
+    const issuer = await connect(h, '10.0.0.8');
+    const issued = await emitAck(issuer, 'identity:issue', { playerToken });
+    expect(issued).toMatchObject({ ok: true, code: expect.any(String), expiresAt: expect.any(Number) });
+    expect(JSON.stringify(issued)).not.toContain(playerToken);
+    const revoked = once(issuer, 'identity:revoked');
+    const receiver = await connect(h, '10.0.0.9');
+    expect((await emitAck(receiver, 'identity:bind', { code: issued.code, next: 't_' + 'd'.repeat(64) })).ok).toBe(true);
+    await withTimeout(revoked, 500);
   });
 
   it('旧连接立即丧失座位，新设备找回原手牌且私有凭证不出现在公共报文、战绩或排行', async () => {

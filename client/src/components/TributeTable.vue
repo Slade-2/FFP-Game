@@ -176,7 +176,10 @@ function submit() {
       <section class="ledger paper" :data-chat-avoid="mine && state.stage === 'pick' ? '' : undefined" :class="{ active: ['return', 'pick'].includes(state.stage) }">
         <header>
           <h2>还贡</h2>
-          <span v-if="state.losers.length === 1" class="truncate">{{ name(state.losers[0]) }} 收齐 6 张</span>
+          <span v-if="state.losers.length === 1" class="loser-target">
+            <PlayerAvatar :seat="state.losers[0]" :viewer="seat" :name="name(state.losers[0]) ?? ''" />
+            <span class="truncate">{{ name(state.losers[0]) }} 收齐 6 张</span>
+          </span>
           <span v-else class="sequence">
             <template v-for="(s, i) in state.pickOrder" :key="s">
               <ChevronRight v-if="i" :size="12" />

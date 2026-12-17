@@ -8,6 +8,7 @@ interface ReportRow {
   rank: number | null;
   change: number;
   bot?: boolean;
+  humanRank?: number;
 }
 
 export interface Report {
@@ -15,6 +16,10 @@ export interface Report {
   finishedAt: number;
   practice: boolean;
   rows: ReportRow[];
+}
+
+export function reportKey(report: Report): string {
+  return JSON.stringify(report);
 }
 
 // 只取结算名次、分数与显示名称。未出完的座位不能按排列下标补名次。
@@ -29,7 +34,7 @@ export function tableReport(room: RoomState, result: GameOver): Report {
         seat, name: result.totals?.find(row => row.seat === seat)?.nickname ?? player?.nickname ?? '已离开',
         rank: i < result.rankedCount ? i + 1 : null,
         change: result.scoreChanges?.[seat] ?? 0,
-        bot: player?.isBot,
+        bot: player?.isBot ? true : undefined,
       };
     }),
   };
@@ -40,8 +45,10 @@ export function tournamentReport(room: RoomState, result: TournamentResult, fini
     mode: 'holdem',
     finishedAt,
     practice: room.kind === 'test' || result.filter(p => !p.isBot).length < 2,
-    rows: result.map(({ seat, nickname, rank, scoreChange, isBot }) => ({
-      seat, name: nickname, rank, change: scoreChange, bot: isBot,
+    rows: result.map(({ seat, nickname, rank, scoreChange, isBot, humanRank }) => ({
+      seat, name: nickname, rank, change: scoreChange,
+      ...(isBot ? { bot: true } : {}),
+      ...(humanRank !== undefined ? { humanRank } : {}),
     })),
   };
 }
@@ -118,9 +125,15 @@ export function renderReport(report: Report, avatars: HTMLImageElement): Promise
     ctx.drawImage(avatars, index % 2 * size, Math.floor(index / 2) * size, size, size, 97, y - 21, 42, 42);
     ctx.restore();
     ctx.stroke();
-    const note = row.bot ? '机器人' : report.rows.some(other => other !== row && row.rank && other.rank === row.rank) ? '并列' : '';
+    const tied = report.rows.some(other => other !== row && row.rank && other.rank === row.rank);
+    const parts: string[] = [];
+    if (row.bot) parts.push('机器人');
+    if (report.mode === 'holdem' && row.rank === 1) parts.push('冠军');
+    else if (tied) parts.push('并列');
+    if (!row.bot && row.humanRank) parts.push('真人第 ' + row.humanRank);
+    const note = parts.join(' · ');
     text(row.name, 152, y - (note ? 8 : 0), 19, ink, 'left', 192);
-    if (note) text(note, 152, y + 14, 12, muted, 'left');
+    if (note) text(note, 152, y + 14, 12, muted, 'left', 192);
     const unscored = row.bot && report.mode === 'holdem';
     text(unscored ? '—' : signed(row.change), 423, y, 25, row.change > 0 ? red : ink, 'right', 70);
   }

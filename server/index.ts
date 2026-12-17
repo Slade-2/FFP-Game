@@ -5,7 +5,7 @@ import { Server } from 'socket.io';
 import { GameDatabase } from './db';
 import type { RoomMode } from './game';
 import type { HoldemAction } from './holdemHand';
-import { RoomManager, type RoomKind } from './room';
+import { clientIp, RoomManager, type RoomKind } from './room';
 import type { Card } from './rules';
 import type { TributeAction } from './tribute';
 
@@ -125,6 +125,8 @@ export function createAppServer(options: AppServerOptions = {}) {
     response.sendFile(path.join(clientDist, 'index.html'));
   });
 
+  const bindAttempts = new Map<string, number[]>();
+
   io.on('connection', (socket) => {
     const entry: RoomKind = socket.handshake.query.entry === 'test' ? 'test' : 'normal';
 
@@ -139,17 +141,27 @@ export function createAppServer(options: AppServerOptions = {}) {
     });
 
     socket.on('identity:issue', (payload: { playerToken?: unknown }, ack?: Ack) => {
-      handleAction(ack, () => ({ ok: true, ...database.issueTransfer(payload?.playerToken) }));
+      handleAction(ack, () => {
+        const player = database.authenticate(payload?.playerToken);
+        const issued = database.issueTransfer(payload?.playerToken);
+        if (player && !socket.data.roomId) socket.data.owner = player.token;
+        return { ok: true, ...issued };
+      });
     });
 
-    let attempts: number[] = [];
     socket.on('identity:bind', (payload: { code?: unknown; next?: unknown }, ack?: Ack) => {
       handleAction(ack, () => {
         if (socket.data.roomId) throw new Error('请先退出当前房间再接管身份');
         const now = Date.now();
-        attempts = attempts.filter(at => now - at < 60_000);
-        if (attempts.length >= 10) throw new Error('尝试次数过多，请稍后再试');
-        attempts.push(now);
+        const ip = clientIp(socket);
+        for (const [key, times] of bindAttempts) {
+          const fresh = times.filter(at => now - at < 60_000);
+          if (fresh.length) bindAttempts.set(key, fresh);
+          else bindAttempts.delete(key);
+        }
+        const recent = bindAttempts.get(ip) ?? [];
+        if (recent.length >= 10) throw new Error('尝试次数过多，请稍后再试');
+        bindAttempts.set(ip, [...recent, now]);
         const player = database.bindTransfer(payload?.code, payload?.next);
         rooms.revokeIdentity(player.token, socket);
         return { ok: true, nickname: player.nickname };

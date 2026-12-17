@@ -53,4 +53,37 @@ describe('德州机器人', () => {
     expect(scored.map(p => p.scoreChange)).toEqual([0, 6, 0, 0, 0, -6]);
     expect(scoreHumans(order.slice(0, 2)).map(p => p.scoreChange)).toEqual([0, 0]);
   });
+
+  it('大筹码超额全下和边池场景按有效底池计算赔率，短码垃圾牌不跟光、强牌仍全下', () => {
+    const overbet = (hole: string) => {
+      const state = view(hole, 480);
+      const me = state.players.find(p => p.seat === state.actor)!;
+      const big = state.players.find(p => p.seat !== state.actor)!;
+      Object.assign(me, { chips: 480, bet: 20 });
+      Object.assign(big, { chips: 0, bet: 5000, allIn: true });
+      state.pots = [5020];
+      state.options = { call: 480, minRaise: 500, maxRaise: 500, canRaise: false, canAllIn: true };
+      return state;
+    };
+    for (const trash of ['8s 3d', '7s 2d', '9c 4h']) {
+      for (let i = 1; i < 20; i++) {
+        expect(chooseHoldemMove(overbet(trash), () => i / 20)).toEqual({ action: 'fold' });
+      }
+    }
+    expect(chooseHoldemMove(overbet('As Ah'), () => 0.5)).toEqual({ action: 'allin' });
+
+    const sidePot = new HoldemTournament([0, 1, 2].map(seat => ({ seat, nickname: String(seat) })), 0);
+    const snapshot = sidePot.snapshot(sidePot.hand.actor!, 0);
+    const me = snapshot.players.find(p => p.seat === snapshot.actor)!;
+    me.cards = cards('7s 2d');
+    Object.assign(me, { chips: 300, bet: 20 });
+    for (const p of snapshot.players) {
+      if (p !== me) Object.assign(p, { chips: 0, bet: 2000, allIn: true });
+    }
+    snapshot.pots = [4020];
+    snapshot.options = { call: 300, minRaise: 320, maxRaise: 320, canRaise: false, canAllIn: true };
+    for (let i = 1; i < 20; i++) {
+      expect(chooseHoldemMove(snapshot, () => i / 20)).toEqual({ action: 'fold' });
+    }
+  });
 });

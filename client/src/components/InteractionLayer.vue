@@ -16,7 +16,7 @@ const labels = { water: '泼水', tomato: '扔番茄', egg: '扔鸡蛋' };
 const menu = ref<HTMLDivElement>();
 const target = ref<number | null>(null);
 const effects = ref<(Interaction & {
-  id: number; hit: boolean; style: Record<string, string>; timer: number;
+  id: number; hit: boolean; style: Record<string, string>; timer: number; hitTimer: number;
 })[]>([]);
 const droplets = Array.from({ length: 20 }, (_, i) => {
   const angle = Math.PI * 2 * i / 20;
@@ -28,6 +28,7 @@ const droplets = Array.from({ length: 20 }, (_, i) => {
 });
 
 async function pick(button: HTMLElement) {
+  audioEngine.unlockFromGesture();
   const seat = Number(button.dataset.avatar);
   if (seat === target.value) return close();
   target.value = seat;
@@ -43,10 +44,11 @@ async function pick(button: HTMLElement) {
 defineExpose({ pick });
 function close() { target.value = null; }
 function outside(event: PointerEvent) {
-  if (!(event.target as HTMLElement).closest('.prop-menu, [data-avatar]')) close();
+  if (!(event.target as Element | null)?.closest?.('.prop-menu, [data-avatar]')) close();
 }
 function escape(event: KeyboardEvent) { if (event.key === 'Escape') close(); }
 function toss(kind: InteractionKind) {
+  audioEngine.unlockFromGesture();
   if (target.value !== null) emit('toss', target.value, kind);
   close();
 }
@@ -65,19 +67,28 @@ const unsubscribe = props.subscribeLive(event => {
     left: end.x + 'px', top: end.y + 'px', '--dx': start.x - end.x + 'px', '--dy': start.y - end.y + 'px',
     '--arc': -Math.min((end.y + start.y) * 0.32, 130, innerHeight * 0.2) + 'px',
   };
-  const timer = window.setTimeout(() => {
-    effects.value = effects.value.filter(fx => fx.id !== event.seq);
+  const fx = { ...item, id: event.seq, hit: false, style, timer: 0, hitTimer: 0 };
+  fx.timer = window.setTimeout(() => {
+    window.clearTimeout(fx.hitTimer);
+    effects.value = effects.value.filter(entry => entry.id !== event.seq);
   }, 1780);
-  effects.value.push({ ...item, id: event.seq, hit: false, style, timer });
-  if (animationsActive.value) audioEngine.play('throw');
+  if (!animationsActive.value) {
+    fx.hitTimer = window.setTimeout(() => impact(fx), 520);
+  }
+  effects.value.push(fx);
+  audioEngine.play('throw');
 });
 function impact(fx: typeof effects.value[number]) {
-  if (!animationsActive.value || fx.hit) return;
+  if (fx.hit) return;
   fx.hit = true;
+  window.clearTimeout(fx.hitTimer);
   audioEngine.play(fx.kind);
 }
 function clearEffects() {
-  for (const fx of effects.value) window.clearTimeout(fx.timer);
+  for (const fx of effects.value) {
+    window.clearTimeout(fx.timer);
+    window.clearTimeout(fx.hitTimer);
+  }
   effects.value = [];
 }
 watch(animationsActive, clearEffects);

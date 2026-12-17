@@ -432,6 +432,45 @@ describe('M2 Socket.IO 打花全流程', () => {
     });
     expect(payload.matches[0].players).toHaveLength(4);
   });
+
+  it('四人结算态同账号双端观战与入座不保留双角色，重复入座不误清牌局与重赛状态', async () => {
+    const clients = await Promise.all([0, 1, 2, 3].map(() => connect(url, sockets)));
+    const host = await emitAck(clients[0], 'room:create', { mode: 'tribute', nickname: '甲' });
+    const roomId = host.roomId as string;
+    for (let seat = 1; seat < 4; seat++) {
+      await emitAck(clients[seat], 'room:join', { roomId, nickname: '玩家' + seat });
+    }
+    const deals = Promise.all(clients.map(socket => onceSignal(socket, 'game:deal')));
+    const overs = Promise.all(clients.map(socket => onceSignal(socket, 'game:over')));
+    await readyForSolo(clients);
+    const hands: Card[][] = (await deals).map(d => d.payload.cards);
+    const caller = hands.findIndex(hand => hand.some(c => !c.r && !c.s));
+    await emitAck(clients[caller], 'game:call', { r: 0, s: 1 });
+    for (const card of hands[caller].slice(0, -5)) {
+      await emitAck(clients[caller], 'game:play', { cards: [card] });
+      for (const step of [1, 2, 3]) await emitAck(clients[(caller + step) % 4], 'game:pass', {});
+    }
+    await emitAck(clients[caller], 'game:play', { cards: hands[caller].slice(-5) });
+    await overs;
+
+    // 结算态：同一账号先后用两页观战，第二页应踢掉第一页；让出 1 个座位后入座，旧观战页不能再次补位或清空牌局
+    const acc = await connect(url, sockets);
+    const { playerToken } = await emitAck(acc, 'room:create', { nickname: '替补' });
+    await emitAck(acc, 'room:leave', {});
+    const tab1 = await connect(url, sockets);
+    const tab2 = await connect(url, sockets);
+    expect((await emitAck(tab1, 'room:join', { roomId, nickname: '替补', spectator: true, playerToken })).ok).toBe(true);
+    const replaced = onceSignal(tab1, 'room:replaced');
+    expect((await emitAck(tab2, 'room:join', { roomId, nickname: '替补', spectator: true, playerToken })).ok).toBe(true);
+    await replaced;
+    // 玩家 3 离桌留空，tab2 合法补位成功，tab1 已失效不能破坏新座位或状态
+    expect((await emitAck(clients[3], 'room:leave', {})).ok).toBe(true);
+    expect((await emitAck(tab2, 'room:sit', { playerToken })).ok).toBe(true);
+    expect((await emitAck(tab1, 'room:sit', { playerToken })).ok).toBe(false);
+    // 同一账号已入座后尝试再以观战加入也会被拒绝
+    const tab3 = await connect(url, sockets);
+    expect((await emitAck(tab3, 'room:join', { roomId, nickname: '替补', spectator: true, playerToken })).ok).toBe(false);
+  }, 15000);
 });
 
 async function connect(baseUrl: string, sockets: ClientSocket[]): Promise<ClientSocket> {

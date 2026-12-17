@@ -14,7 +14,9 @@ export function chooseHoldemMove(state: HoldemState, random = Math.random): Move
   const options = state.options!;
   const { call, minRaise, maxRaise, canRaise, canAllIn } = options;
   const opponents = state.players.filter(p => !p.folded && !p.rank && p !== me).length;
-  const pot = state.pots.reduce((total, amount) => total + amount, 0);
+  const maxBet = me.bet + me.chips;
+  const excess = state.players.reduce((total, p) => total + Math.max(0, p.bet - maxBet), 0);
+  const pot = Math.max(1, state.pots.reduce((total, amount) => total + amount, 0) - excess);
   const strength = state.board.length
     ? estimateEquity(me.cards, state.board, opponents, random)
     : startingStrength(me.cards, opponents);

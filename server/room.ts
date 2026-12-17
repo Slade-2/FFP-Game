@@ -63,6 +63,19 @@ interface RoomOptions {
   rematchTimeoutMs: number;
 }
 
+export function clientIp(socket: Socket): string {
+  const raw = socket.handshake.address ?? '';
+  const remote = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+  if (remote === '127.0.0.1' || remote === '::1') {
+    const forwarded = socket.handshake.headers['x-forwarded-for'];
+    const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    const parts = header?.split(',').map(part => part.trim()).filter(Boolean);
+    const last = parts?.[parts.length - 1];
+    if (last) return last.startsWith('::ffff:') ? last.slice(7) : last;
+  }
+  return remote || 'unknown';
+}
+
 function randomCall(): Card {
   // 4 到 10 共 28 张，跳过编号 0 的方块 4。
   const id = 1 + Math.floor(Math.random() * 27);
@@ -81,7 +94,7 @@ export class Room {
   private readonly spectators = new Map<string, Spectator>();
   private nextSpectator = -1;
   private readonly chat = new RoomChat();
-  private readonly interactions = new Map<string, number>();
+  private readonly interactions = new Map<string, { until: number; spectator: boolean }>();
   private readonly botBrains = new Map<number, BotBrain>();
   private game: GameEngine | null = null;
   private holdem: HoldemTournament | null = null;
@@ -212,7 +225,7 @@ export class Room {
     this.members.set(seat, {
       seat,
       nickname: nickname.trim().slice(0, 12) || (this.mode === 'holdem'
-        ? ['福仔', '金宝', '小满', '阿橘', '团团', '招财'][seat] : `机器人${seat}`),
+        ? ['AI·福仔', 'AI·金宝', 'AI·小满', 'AI·阿橘', 'AI·团团', 'AI·招财'][seat] : `机器人${seat}`),
       token: `bot:${this.id}:${seat}`,
       socketId: '',
       ready: true,
@@ -237,13 +250,28 @@ export class Room {
     this.broadcastState();
   }
 
+  private evictSpectators(owner: string, exceptSocketId?: string): void {
+    for (const [sid, spectator] of this.spectators) {
+      if (spectator.token !== owner || sid === exceptSocketId) continue;
+      this.spectators.delete(sid);
+      const old = this.io.sockets.sockets.get(sid);
+      if (old) {
+        old.leave(this.id);
+        old.leave(this.id + ':watch');
+        delete old.data.roomId;
+        old.emit('room:replaced');
+      }
+    }
+  }
+
   watch(socket: Socket, nickname: string, credential?: string) {
     if (typeof nickname !== 'string') throw new Error('昵称无效');
     const owner = this.database.authenticate(credential)?.token;
     if (credential !== undefined && !owner) throw new Error('玩家凭证已失效，请重新进入大厅');
-    if ([...this.members.values()].some(p => p.token === owner)) throw new Error('你已有座位，请直接加入');
+    if (owner && [...this.members.values()].some(p => p.token === owner)) throw new Error('你已有座位，请直接加入');
+    if (owner) this.evictSpectators(owner, socket.id);
     const seat = this.nextSpectator--;
-    const token = owner ?? (socket.data.guest ??= randomUUID());
+    const token = owner ?? ('guest:' + clientIp(socket));
     this.spectators.set(socket.id, { seat, token, nickname: nickname.trim().slice(0, 12) || '观众' });
     socket.data.owner = owner;
     socket.join(this.id + ':watch');
@@ -256,14 +284,20 @@ export class Room {
     if (!watcher) throw new Error('请先进入观战');
     if (this.holdem || (this.game && this.game.phase !== 'over')) throw new Error('请在下一局开始前入座');
     if (this.members.size >= (this.mode === 'holdem' ? SEAT_COUNT : 4)) throw new Error('暂无空位');
-    if (socket.data.owner !== this.database.authenticate(credential)?.token ||
-        (credential !== undefined && !socket.data.owner)) throw new Error('玩家凭证已失效');
+    const owner = this.database.authenticate(credential)?.token;
+    if (socket.data.owner !== owner || (credential !== undefined && !socket.data.owner)) {
+      throw new Error('玩家凭证已失效');
+    }
+    if (owner && [...this.members.values()].some(p => p.token === owner)) {
+      throw new Error('你已有座位，请直接加入');
+    }
     if (this.game) {
       // 四人桌换人后重新准备，不能把原玩家的投票和下局贡牌交给新玩家。
       this.clearBotTimers();
       this.clearRematchTimer();
       this.rematchVotes.clear();
       this.lastTeamReveal = null;
+      this.lastGameOver = null;
       this.game = null;
       for (const p of this.members.values()) p.ready = p.isBot;
     }
@@ -282,6 +316,7 @@ export class Room {
       socket.data.owner = member.token;
       member.socketId = socket.id;
       member.connected = true;
+      this.evictSpectators(member.token, socket.id);
     }
     this.broadcastState();
     socket.emit('chat:history', this.chat.messages);
@@ -339,15 +374,22 @@ export class Room {
       throw new Error('请选择桌上的其他玩家');
     }
     const now = Date.now();
-    for (const [key, until] of this.interactions) {
-      if (until <= now) this.interactions.delete(key);
+    for (const [key, entry] of this.interactions) {
+      if (entry.until <= now) this.interactions.delete(key);
     }
-    const until = this.interactions.get(sender.token);
-    if (until) throw new Error(`请等 ${Math.ceil((until - now) / 1000)} 秒再互动`);
-    if (this.interactions.size >= 6) throw new Error('互动太多，请稍后再试');
-    this.interactions.set(sender.token, now + 4000);
+    const existing = this.interactions.get(sender.token);
+    if (existing) throw new Error(`请等 ${Math.ceil((existing.until - now) / 1000)} 秒再互动`);
+    const spectator = sender.seat < 0;
+    if (spectator) {
+      let activeSpectators = 0;
+      for (const entry of this.interactions.values()) {
+        if (entry.spectator) activeSpectators++;
+      }
+      if (activeSpectators >= 3) throw new Error('互动太多，请稍后再试');
+    }
+    this.interactions.set(sender.token, { until: now + 4000, spectator });
     this.io.to(this.id).emit('interaction:show', {
-      kind, from: sender.seat, nickname: sender.nickname, spectator: sender.seat < 0,
+      kind, from: sender.seat, nickname: sender.nickname, spectator,
       target, targetName: this.memberAt(target).nickname,
     } satisfies Interaction);
   }
@@ -523,12 +565,16 @@ export class Room {
     this.actionTimer = setTimeout(() => {
       if (this.holdem !== game || game.turnId !== turnId) return;
       if (bot && Date.now() < game.deadline) {
-        const move = chooseHoldemMove(game.snapshot(actor, Date.now()));
-        const at = Date.now();
-        if (at < game.deadline) {
-          game.act(actor, turnId, move.action, move.amount, at);
-          this.updateHoldem();
-          return;
+        try {
+          const move = chooseHoldemMove(game.snapshot(actor, Date.now()));
+          const at = Date.now();
+          if (at < game.deadline) {
+            game.act(actor, turnId, move.action, move.amount, at);
+            this.updateHoldem();
+            return;
+          }
+        } catch {
+          // 决策异常时退回超时处理，避免牌局卡死。
         }
       }
       const result = game.tick(Date.now());
@@ -548,6 +594,7 @@ export class Room {
         roomId: this.id, mode: 'holdem', rankings: humans.map(p => p.seat), scoreChanges,
         players: humans.map(({ seat, nickname, rank, humanRank }) => ({
           seat, nickname, rank: humanRank ?? rank, token: this.memberAt(seat).token,
+          ...(humanRank !== undefined && rank !== humanRank ? { tableRank: rank } : {}),
         })),
       });
       for (const [i, row] of humans.entries()) this.memberAt(row.seat).score = totals[i].score;

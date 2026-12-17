@@ -57,6 +57,8 @@
 .ledger.active h2 { color: var(--red); }
 .sequence { display: flex; align-items: center; min-width: 0; white-space: nowrap; gap: 4px; }
 .sequence .current { color: var(--red); font-weight: 700; }
+.loser-target { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.loser-target .portrait { width: 24px; flex: none; }
 .preview { --w: min(3.2vw, 5.9dvh, 52px); display: flex; justify-content: center; gap: 6px; }
 .preview > span:not(.face) {
   border: 1px dashed #c8b185;
@@ -197,6 +199,7 @@
   .ledger h2 { font-size: 14px; }
   .pending-player { padding-block: 3px; }
   .pending-player .portrait { width: 18px; }
+  .loser-target .portrait { width: 18px; }
   .pending-returns { gap: 4px; }
   .trade-action { min-height: 41px; padding: 3px 0; gap: 7px; }
   .trade-action .primary { font-size: 13px; min-height: 34px; width: 108px; }

@@ -166,7 +166,7 @@ export class AudioEngine {
   }
 
   private buildNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    const length = Math.max(1, Math.floor(ctx.sampleRate * 0.6));
+    const length = Math.max(1, Math.floor(ctx.sampleRate * 0.85));
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     // Warm pink-tinted noise for organic paper snaps & wind swooshes

@@ -16,6 +16,15 @@ const report = computed(() => tournamentReport(props.room, props.result, props.f
 const isChampion = computed(() => props.result.some(row => row.seat === props.seat && row.rank === 1));
 const won = computed(() => (props.result.find(row => row.seat === props.seat)?.scoreChange ?? 0) > 0);
 const practice = computed(() => props.room.testing || props.result.filter(p => !p.isBot).length < 2);
+function badge(p: TournamentResult[number]): string {
+  const tied = props.result.filter(row => row.rank === p.rank).length > 1;
+  const parts: string[] = [];
+  if (p.isBot) parts.push('机器人');
+  if (p.rank === 1) parts.push('冠军');
+  else if (tied) parts.push('并列');
+  if (!p.isBot && p.humanRank) parts.push(`真人第 ${p.humanRank}`);
+  return parts.join(' · ');
+}
 const petals = Array.from({ length: 14 }, (_, i) => ({
   id: i,
   left: `${6 + i * 6.7}%`,
@@ -48,10 +57,7 @@ const petals = Array.from({ length: 14 }, (_, i) => ({
           <b>{{ p.rank }}</b>
           <i class="portrait" :class="'cat-' + p.seat" />
           <strong class="truncate">{{ p.nickname }}{{ p.seat === seat ? '（我）' : '' }}</strong>
-          <small v-if="p.isBot"><Bot :size="15" /> 机器人</small>
-          <small v-else-if="p.humanRank">真人第 {{ p.humanRank }}</small>
-          <small v-else-if="p.rank === 1">冠军</small>
-          <small v-else-if="result.filter(row => row.rank === p.rank).length > 1">并列</small>
+          <small v-if="badge(p)"><Bot v-if="p.isBot" :size="14" aria-hidden="true" />{{ badge(p) }}</small>
           <span :class="{ red: p.scoreChange > 0 }">{{ p.isBot ? '—' : signed(p.scoreChange) }}</span>
         </li>
       </ol>
@@ -145,6 +151,8 @@ footer button { min-height: 40px; }
   h1 { font-size: clamp(21px, 6.6vw, 28px); white-space: nowrap; gap: 4px; }
   h1 svg { width: 1em; }
   .icon-btn { width: 32px; }
+  .standings li { gap: 7px; padding-inline: 4px; }
+  .standings small { font-size: 12px; }
   footer { grid-template-columns: 1fr 1fr; }
   footer .primary { grid-row: 1; grid-column: 1 / -1; min-height: 44px; }
   p { font-size: 12px; }

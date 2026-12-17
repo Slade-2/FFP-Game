@@ -350,7 +350,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .standings li:nth-child(-n+3) b { color: #a75313; }
 .standings li.self { background: #e1ebd9; border-radius: 10px; }
 .standings strong { margin-right: auto; }
-.standings small { color: #5a5445; white-space: nowrap; }
+.standings small { display: inline-flex; align-items: center; gap: 3px; color: #5a5445; white-space: nowrap; }
 .standings span { text-align: right; font-size: 19px; font-weight: 700; min-width: 35px; }
 /* 窄屏的主操作紧跟插画，短横屏保留左右分区。 */
 @media (max-width: 1040px) {

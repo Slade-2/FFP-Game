@@ -14,6 +14,7 @@ export interface MatchPlayer extends Pick<StoredPlayer, 'token' | 'nickname'> {
   score?: number;
   seat: number;
   rank?: number;
+  tableRank?: number;
 }
 
 export interface MatchRecord {
@@ -216,10 +217,10 @@ export class GameDatabase {
         tribute: { games: 0, score: 0 }, holdem: { games: 0, score: 0 },
       },
     };
-    for (const { mode, rank, scoreChange, createdAt } of this.history(token, -1)) {
+    for (const { record: { mode, rank, scoreChange, createdAt }, first } of this.entries(token, -1)) {
       if (!Object.hasOwn(stats.modes, mode)) continue;
       stats.games++;
-      if (rank === 1) stats.firsts++;
+      if (first) stats.firsts++;
       stats.modes[mode].games++;
       stats.modes[mode].score += scoreChange;
       if (stats.recent.length < 10) stats.recent.push({ mode, rank, scoreChange, createdAt });
@@ -229,10 +230,10 @@ export class GameDatabase {
   }
 
   listMatches(token: string, limit = 30): MatchHistoryRecord[] {
-    return [...this.history(token, Math.max(1, Math.min(100, Math.floor(limit))))];
+    return [...this.entries(token, Math.max(1, Math.min(100, Math.floor(limit))))].map(entry => entry.record);
   }
 
-  private *history(token: string, limit: number): Generator<MatchHistoryRecord> {
+  private *entries(token: string, limit: number): Generator<{ record: MatchHistoryRecord; first: boolean }> {
     const rows = this.db.prepare(`
       SELECT
         id, room_id, mode, rankings_json, score_changes_json, players_json, created_at
@@ -254,22 +255,31 @@ export class GameDatabase {
         // 德州同手淘汰可能并列，不能用排序数组的下标还原真实名次。
         const rankOf = (player: MatchPlayer) => row.mode === 'holdem'
           ? player.rank ?? null : rankings.indexOf(player.seat) + 1 || null;
+        const ownRank = rankOf(own);
+        // 混合德州机器人夺冠时（tableRank > 1 或多名真人并列 rank = 1），真人不计入第一名。
+        const first = ownRank === 1 && (
+          row.mode !== 'holdem'
+          || (players.filter(p => rankOf(p) === 1).length === 1 && (own.tableRank === undefined || own.tableRank === 1))
+        );
         yield {
-          id: row.id,
-          roomId: row.room_id,
-          mode: row.mode,
-          createdAt: row.created_at,
-          ...(row.mode === 'holdem' ? { playerCount: players.length } : {}),
-          rank: rankOf(own),
-          scoreChange: scoreChanges[own.seat] ?? 0,
-          rankings,
-          scoreChanges,
-          players: players.map((player) => ({
-            seat: player.seat,
-            nickname: player.nickname,
-            rank: rankOf(player),
-            scoreChange: scoreChanges[player.seat] ?? 0,
-          })),
+          first,
+          record: {
+            id: row.id,
+            roomId: row.room_id,
+            mode: row.mode,
+            createdAt: row.created_at,
+            ...(row.mode === 'holdem' ? { playerCount: players.length } : {}),
+            rank: ownRank,
+            scoreChange: scoreChanges[own.seat] ?? 0,
+            rankings,
+            scoreChanges,
+            players: players.map((player) => ({
+              seat: player.seat,
+              nickname: player.nickname,
+              rank: rankOf(player),
+              scoreChange: scoreChanges[player.seat] ?? 0,
+            })),
+          },
         };
       } catch {
         continue;

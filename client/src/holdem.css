@@ -130,6 +130,20 @@
 .position-3 { top: 1%; }
 .seat-lines { flex: 1; min-width: 0; }
 .seat-name { gap: 5px; font-weight: 650; }
+.bot-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: #f6d18b29;
+  border: 1px solid #f6d18b99;
+  color: #ffe29f;
+  font-size: .72em;
+  line-height: 1.45;
+  font-weight: 700;
+}
 .seat-name .countdown { margin-left: auto; font-size: .92em; color: #ffde79; text-align: right; }
 .seat-name .urgent { color: #ffab86; }
 .stack {
@@ -156,6 +170,7 @@
   position: absolute;
   top: -5px;
   left: -5px;
+  pointer-events: none;
   padding-inline: .38em;
   min-width: 1.85em;
   text-align: center;
