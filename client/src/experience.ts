@@ -29,7 +29,13 @@ export type SfxCue =
   | 'eliminate'
   | 'win'
   | 'lose'
-  | 'champion';
+  | 'champion'
+  | 'emoteTea'
+  | 'emoteFortune'
+  | 'emoteHurry'
+  | 'emoteAdmire'
+  | 'emoteCheer'
+  | 'emoteChill';
 
 export type PlayStyleKey =
   | 'single'
@@ -99,7 +105,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     tier: 3,
     isBig: true,
     label: playNames.TRIPLE,
-    durationMs: 640,
+    durationMs: 1750,
     particles: 6,
     clouds: false,
     rays: false,
@@ -111,7 +117,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     tier: 4,
     isBig: true,
     label: playNames.STRAIGHT,
-    durationMs: 740,
+    durationMs: 1850,
     particles: 8,
     clouds: false,
     rays: false,
@@ -123,7 +129,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     tier: 5,
     isBig: true,
     label: playNames.FLUSH,
-    durationMs: 800,
+    durationMs: 1950,
     particles: 10,
     clouds: false,
     rays: true,
@@ -135,7 +141,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     tier: 6,
     isBig: true,
     label: playNames.FULL_HOUSE,
-    durationMs: 860,
+    durationMs: 2050,
     particles: 12,
     clouds: true,
     rays: true,
@@ -147,7 +153,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     tier: 7,
     isBig: true,
     label: playNames.FOUR_WITH_ONE,
-    durationMs: 940,
+    durationMs: 2180,
     particles: 14,
     clouds: true,
     rays: true,
@@ -159,7 +165,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     tier: 8,
     isBig: true,
     label: playNames.STRAIGHT_FLUSH,
-    durationMs: 1050,
+    durationMs: 2300,
     particles: 18,
     clouds: true,
     rays: true,

@@ -1,7 +1,7 @@
 import { onMounted, onUnmounted, provide, ref, shallowReactive, shallowRef, type InjectionKey } from 'vue';
 import { CHAT_HISTORY, type ChatMessage } from '../../server/chat';
 import type { HoldemState, TournamentResult } from '../../server/holdem';
-import type { Interaction, InteractionKind } from '../../server/room';
+import type { EmoteEvent, EmoteKind, Interaction, InteractionKind } from '../../server/room';
 import { cardKey, sortCards } from './cards';
 import { entry, socket } from './socket';
 import type { Card, GameMode, GameOver, GameState, LiveGameEvent, LiveGameEventInput, RematchState, RoomState, TablePlay, Team, Turn } from './types';
@@ -11,7 +11,7 @@ interface Session {
   seat: number;
   playerToken: string;
 }
-type Reply = ({ ok: true } & Partial<Session & { nickname: string; code: string; expiresAt: number }>)
+type Reply = ({ ok: true } & Partial<Session & { nickname: string; code: string; expiresAt: number; cooldownMs: number }>)
   | { ok: false; error: string; transient?: boolean };
 
 export const identityKey: InjectionKey<{
@@ -55,6 +55,7 @@ export function useGame() {
   const connected = ref(false);
   const pending = ref(false);
   const toast = ref('');
+  const emoteCooldownUntil = ref(0);
   const liveHoldem = ref(false);
   let joining = false;
   const liveListeners = new Set<(event: LiveGameEvent) => void>();
@@ -108,6 +109,18 @@ export function useGame() {
     if (!reply.ok && room.value?.roomId === roomId) notify(reply.error);
   }
 
+  async function sendEmote(kind: EmoteKind) {
+    const roomId = room.value?.roomId;
+    if (!roomId) return;
+    const reply = await request('emote:send', { roomId, kind });
+    if (room.value?.roomId !== roomId) return;
+    if (reply.ok) {
+      emoteCooldownUntil.value = Date.now() + (reply.cooldownMs ?? 6000);
+    } else {
+      notify(reply.error);
+    }
+  }
+
   function resetTable() {
     holdem.value = null;
     standings.value = null;
@@ -125,6 +138,7 @@ export function useGame() {
     joining = false;
     seat.value = null;
     room.value = null;
+    emoteCooldownUntil.value = 0;
     resetTable();
     Object.assign(chat, { messages: [], unread: 0, open: false });
     pending.value = false;
@@ -330,6 +344,7 @@ export function useGame() {
       pushLive({ kind: 'chat', message });
     });
     socket.on('interaction:show', (interaction: Interaction) => pushLive({ kind: 'interaction', interaction }));
+    socket.on('emote:show', (emote: EmoteEvent) => pushLive({ kind: 'emote', emote }));
     socket.on('holdem:state', (state: HoldemState) => {
       // 加入和原连接重连都会在应答前收到快照，不补播断线期间的下注和派奖。
       liveHoldem.value = !joining;
@@ -475,6 +490,6 @@ export function useGame() {
 
   return {
     room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-    liveHoldem, holdemFinishedAt, subscribeLive, enter, sit, act, interact, leave, notify, reconnect,
+    emoteCooldownUntil, liveHoldem, holdemFinishedAt, subscribeLive, enter, sit, act, interact, sendEmote, leave, notify, reconnect,
   };
 }

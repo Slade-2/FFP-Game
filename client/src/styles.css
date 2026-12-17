@@ -273,6 +273,43 @@ input::placeholder { color: #807c70; }
 .cat-3 { background-position: 100% 100%; }
 .cat-4 { background-position: 100% 0; filter: hue-rotate(95deg); }
 .cat-5 { background-position: 0 100%; filter: hue-rotate(-55deg); }
+.portrait.self-avatar {
+  box-shadow: 0 0 0 1.5px #f6d18b, 0 0 8px #f5ca7240;
+}
+.portrait.cat-spectator {
+  background: radial-gradient(circle at 50% 42%, #1d755e, #0a3c32) no-repeat;
+  box-shadow: 0 0 0 1.5px #f0c97a;
+}
+.portrait.cat-spectator::after {
+  content: "";
+  width: 68%;
+  height: 68%;
+  background: url("/mark.svg") center / contain no-repeat;
+}
+.spectator-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-self: center;
+}
+.spectator-avatar {
+  flex: none;
+  gap: 6px;
+  padding: 3px 11px 3px 4px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #165949, #09352d);
+  border: 1px solid #ecc678aa;
+  color: #ffefc2;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  box-shadow: 0 3px 10px #00161255;
+}
+.spectator-avatar .portrait { width: 26px; }
+.spectator-avatar.compact { padding: 2px 8px 2px 3px; font-size: 12px; gap: 4px; }
+.spectator-avatar.compact .portrait { width: 20px; }
 .tournament .guests li { min-height: clamp(41px, 5.3dvh, 55px); }
 .tournament p { font-size: 13px; }
 .tournament .portrait, .tournament .unoccupied { width: 32px; }
@@ -285,7 +322,7 @@ input::placeholder { color: #807c70; }
   position: fixed;
   top: calc(var(--top) + 14px);
   left: 50%;
-  z-index: 50;
+  z-index: 95;
   width: max-content;
   max-width: 92vw;
   transform: translateX(-50%);
@@ -306,6 +343,7 @@ input::placeholder { color: #807c70; }
 @keyframes reveal { from { opacity: 0; } }
 @media (hover: hover) {
   button:hover:not(:disabled) { filter: brightness(1.1); }
+  .portrait.self-avatar:hover { box-shadow: 0 0 0 2px #ffe8a3, 0 0 14px #ffd56e80; }
   .lobby-header button:hover { color: var(--gold); }
   .mode-picker button:not(.chosen):hover { border-color: #19735e; filter: none; }
 }

@@ -189,13 +189,13 @@ onMounted(() => {
             subtitle: name(event.play.seat),
             suit,
           }));
-        } else {
+        } else if (activeEffect.value?.kind !== 'big-play') {
           clearEffect();
         }
         break;
       }
       case 'round-reset':
-        clearEffect();
+        if (activeEffect.value?.kind !== 'big-play') clearEffect();
         break;
       case 'call-result':
         showEffect(createBannerEffect('call', '叫牌揭晓', {
@@ -312,7 +312,17 @@ onUnmounted(() => {
         @call="emit('act', 'game:call', $event)"
       />
     </div>
-    <section v-if="seat < 0" class="hand-zone"><p data-spectator>观战中 · 只显示公开牌面</p></section>
+    <section v-if="seat < 0" class="hand-zone">
+      <div class="spectator-bar" data-spectator>
+        <button
+          type="button" class="spectator-avatar" data-self-avatar data-no-tap-sfx
+          aria-label="观战发送全屏表情" title="点击发送全屏表情"
+        >
+          <i class="portrait cat-spectator" aria-hidden="true" /><span>表情</span>
+        </button>
+        <p>观战中 · 只显示公开牌面</p>
+      </div>
+    </section>
     <section v-else class="hand-zone" aria-label="我的手牌">
       <div
         v-if="game.hand.length" :key="dealStamp" class="hand" @contextmenu.prevent

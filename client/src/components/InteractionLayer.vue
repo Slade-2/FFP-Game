@@ -41,10 +41,10 @@ async function pick(button: HTMLElement) {
   menu.value.style.left = x + 'px';
   menu.value.style.top = Math.max(8, Math.min(innerHeight - height - 8, y)) + 'px';
 }
-defineExpose({ pick });
+defineExpose({ pick, close });
 function close() { target.value = null; }
 function outside(event: PointerEvent) {
-  if (!(event.target as Element | null)?.closest?.('.prop-menu, [data-avatar]')) close();
+  if (!(event.target as Element | null)?.closest?.('.prop-menu, [data-avatar]:not([data-self-avatar])')) close();
 }
 function escape(event: KeyboardEvent) { if (event.key === 'Escape') close(); }
 function toss(kind: InteractionKind) {

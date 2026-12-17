@@ -524,6 +524,110 @@ const suitRed = computed(() => props.effect?.suit === 0 || props.effect?.suit ==
   100% { transform: translate3d(var(--tx), var(--ty), 0) scale(.25) rotate(var(--rot)); opacity: 0; }
 }
 
+/* 大牌特效延长至 2 秒左右：入场干脆、居中清晰停留便于辨认牌型名称、结尾柔和淡出 */
+.fx-kind-big-play {
+  animation-name: fx-big-fade;
+}
+.fx-kind-big-play .fx-halo {
+  animation-name: fx-big-halo;
+}
+.fx-kind-big-play .fx-rays {
+  animation-name: fx-big-rays;
+}
+.fx-kind-big-play .fx-ring {
+  animation-duration: 1120ms;
+}
+.fx-kind-big-play .fx-cloud-left {
+  animation-name: fx-big-cloud-left;
+}
+.fx-kind-big-play .fx-cloud-right {
+  animation-name: fx-big-cloud-right;
+}
+.fx-kind-big-play .fx-plaque {
+  animation-name: fx-big-plaque-in;
+}
+.fx-kind-big-play.fx-tier-4 .fx-plaque {
+  animation-name: fx-big-ribbon-sweep;
+}
+.fx-kind-big-play.fx-tier-7 .fx-plaque,
+.fx-kind-big-play.fx-tier-8 .fx-plaque {
+  animation-name: fx-big-slam-in;
+}
+.fx-kind-big-play .fx-shimmer {
+  animation-name: fx-big-shimmer;
+}
+.fx-kind-big-play .fx-particle {
+  animation: fx-particle-fly 1350ms cubic-bezier(.16, .82, .26, 1) var(--delay, 0ms) both;
+}
+
+@keyframes fx-big-fade {
+  0% { opacity: 0; }
+  7% { opacity: 1; }
+  86% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes fx-big-halo {
+  0% { transform: scale(.42); opacity: 0; }
+  13% { transform: scale(1.06); opacity: 1; }
+  84% { transform: scale(1.14); opacity: .92; }
+  100% { transform: scale(1.24); opacity: 0; }
+}
+
+@keyframes fx-big-rays {
+  0% { transform: scale(.55) rotate(-18deg); opacity: 0; }
+  12% { transform: scale(1) rotate(0deg); opacity: .95; }
+  85% { transform: scale(1.1) rotate(42deg); opacity: .82; }
+  100% { transform: scale(1.18) rotate(56deg); opacity: 0; }
+}
+
+@keyframes fx-big-cloud-left {
+  0% { transform: translate3d(26px, 6px, 0) scale(.7); opacity: 0; }
+  14% { transform: translate3d(-4px, 0, 0) scale(1); opacity: .95; }
+  84% { transform: translate3d(-18px, -2px, 0) scale(1.03); opacity: .88; }
+  100% { transform: translate3d(-28px, -4px, 0) scale(1.05); opacity: 0; }
+}
+
+@keyframes fx-big-cloud-right {
+  0% { transform: scaleX(-1) translate3d(26px, 6px, 0) scale(.7); opacity: 0; }
+  14% { transform: scaleX(-1) translate3d(-4px, 0, 0) scale(1); opacity: .95; }
+  84% { transform: scaleX(-1) translate3d(-18px, -2px, 0) scale(1.03); opacity: .88; }
+  100% { transform: scaleX(-1) translate3d(-28px, -4px, 0) scale(1.05); opacity: 0; }
+}
+
+@keyframes fx-big-plaque-in {
+  0% { transform: scale(.62) translate3d(0, 12px, 0); opacity: 0; }
+  11% { transform: scale(1.06) translate3d(0, -2px, 0); opacity: 1; }
+  17% { transform: scale(1) translate3d(0, 0, 0); opacity: 1; }
+  86% { transform: scale(1) translate3d(0, -2px, 0); opacity: 1; }
+  100% { transform: scale(.96) translate3d(0, -8px, 0); opacity: 0; }
+}
+
+@keyframes fx-big-ribbon-sweep {
+  0% { transform: translate3d(-42px, 0, 0) scaleX(.76); opacity: 0; }
+  11% { transform: translate3d(4px, 0, 0) scaleX(1.04); opacity: 1; }
+  18% { transform: translate3d(0, 0, 0) scaleX(1); opacity: 1; }
+  86% { transform: translate3d(0, 0, 0) scaleX(1); opacity: 1; }
+  100% { transform: translate3d(24px, 0, 0) scaleX(.95); opacity: 0; }
+}
+
+@keyframes fx-big-slam-in {
+  0% { transform: scale(1.42) translate3d(0, -10px, 0); opacity: 0; }
+  9% { transform: scale(.95) translate3d(0, 2px, 0); opacity: 1; }
+  15% { transform: scale(1.04) translate3d(0, 0, 0); opacity: 1; }
+  21% { transform: scale(1) translate3d(0, 0, 0); opacity: 1; }
+  86% { transform: scale(1) translate3d(0, 0, 0); opacity: 1; }
+  100% { transform: scale(.94) translate3d(0, -10px, 0); opacity: 0; }
+}
+
+@keyframes fx-big-shimmer {
+  0% { transform: translateX(-130%); }
+  26% { transform: translateX(130%); }
+  54% { transform: translateX(-130%); }
+  80% { transform: translateX(130%); }
+  100% { transform: translateX(130%); }
+}
+
 @media (max-height: 460px) and (orientation: landscape) {
   .fx-plaque {
     padding: 5px 15px;

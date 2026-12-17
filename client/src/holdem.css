@@ -108,7 +108,7 @@
   line-height: 1.25;
   font-size: clamp(13px, 2.5cqh, 17px);
 }
-.holdem-seat.own { width: min(38cqw, 320px); border-radius: 20px; }
+.holdem-seat.own { width: min(41cqw, 352px); border-radius: 20px; }
 .holdem-seat.active, .holdem-seat.winner {
   border-color: #ffdf8c;
   box-shadow: 0 0 0 2px #f6c96f, 0 0 22px #ffe28370;
@@ -121,6 +121,7 @@
 }
 .holdem-seat.folded :is(.portrait, .hole-pair), .holdem-seat.out .portrait { opacity: .62; }
 .holdem-seat .portrait { width: clamp(32px, 9.7cqh, 62px); }
+.holdem-seat .portrait.own-mini { width: clamp(20px, 3.6cqh, 26px); flex: none; }
 .position-1, .position-2 { left: 1%; }
 .position-4, .position-5 { right: 1%; }
 .position-1, .position-5 { bottom: 14%; }
@@ -278,20 +279,33 @@
 .pot-banner {
   position: absolute;
   left: calc(100% + 6px);
+  pointer-events: none;
   white-space: nowrap;
   color: #fff6c9;
   font: 700 clamp(12px, min(2.6cqh, 4cqw), 20px)/1.1 var(--brush);
-  padding: .15em .3em;
+  padding: .15em .35em;
   background: linear-gradient(#d44926, #941f17);
   border: 1px solid #fbd785;
   border-radius: 7px;
   box-shadow: 0 2px 6px #22120675, inset 0 1px 0 #ffefbf77;
   animation: pot-banner var(--duration) ease-out both;
 }
+.pot-banner.big-play {
+  animation-name: pot-banner-big;
+}
+.pot-banner.tier-7, .pot-banner.tier-8 {
+  border-color: #fff0b3;
+  box-shadow: 0 2px 10px #22120690, 0 0 14px #ffd46a66, inset 0 1px 0 #fff5cc99;
+}
 @keyframes pot-banner {
   0%, 100% { opacity: 0; transform: scale(.8); }
   18% { opacity: 1; transform: scale(1.08); }
   32%, 80% { opacity: 1; transform: none; }
+}
+@keyframes pot-banner-big {
+  0%, 100% { opacity: 0; transform: scale(.8); }
+  10% { opacity: 1; transform: scale(1.09); }
+  17%, 86% { opacity: 1; transform: none; }
 }
 .pot-total b { font-size: 1.48em; color: #fff5cf; }
 .pot-total span { margin-left: 3px; padding-left: 10px; border-left: 1px solid #eddaa97d; color: #def0df; font-size: .9em; }
@@ -412,6 +426,7 @@
   .holdem-seat { padding: 4px 8px 4px 5px; gap: 5px; font-size: 12px; line-height: 1.2; }
   .holdem-seat.own { border-radius: 13px; }
   .holdem-seat .portrait { width: min(8.5cqw, 36px); }
+  .holdem-seat .portrait.own-mini { width: 20px; }
   .seat-status { font-size: 11px; }
   .seat-name { gap: 2px; }
   .stack { font-size: 13px; line-height: 1.2; }
@@ -472,6 +487,7 @@
 @container poker (max-width: 550px) and (min-aspect-ratio: 6/5) {
   .holdem-seat:not(.own) { width: 24cqw; }
   .holdem-seat .portrait { width: min(6cqw, 32px); }
+  .holdem-seat .portrait.own-mini { width: 18px; }
   .board { width: 49cqw; --w: min(8.5cqw, 14cqh); }
   .holdem-seat:not(.own) .hole-pair { --w: min(4cqw, 10cqh); }
   .stack small { display: none; }

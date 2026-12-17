@@ -13,6 +13,11 @@ import type { TributeAction, TributePlan, TributeState } from './tribute';
 
 export type RoomKind = 'normal' | 'test';
 export type InteractionKind = 'water' | 'tomato' | 'egg';
+export const EMOTE_KINDS = ['tea', 'fortune', 'hurry', 'admire', 'cheer', 'chill'] as const;
+export type EmoteKind = (typeof EMOTE_KINDS)[number];
+export const EMOTE_COOLDOWN_MS = 6000;
+const EMOTE_SPECTATOR_LIMIT = 2;
+
 export interface Interaction {
   kind: InteractionKind;
   from: number;
@@ -20,6 +25,17 @@ export interface Interaction {
   spectator: boolean;
   target: number;
   targetName: string;
+}
+
+export interface EmoteEvent {
+  kind: EmoteKind;
+  from: number;
+  nickname: string;
+  spectator: boolean;
+}
+
+function isEmoteKind(value: unknown): value is EmoteKind {
+  return typeof value === 'string' && (EMOTE_KINDS as readonly string[]).includes(value);
 }
 
 interface RoomMember {
@@ -95,6 +111,7 @@ export class Room {
   private nextSpectator = -1;
   private readonly chat = new RoomChat();
   private readonly interactions = new Map<string, { until: number; spectator: boolean }>();
+  private readonly emotes = new Map<string, { until: number; spectator: boolean }>();
   private readonly botBrains = new Map<number, BotBrain>();
   private game: GameEngine | null = null;
   private holdem: HoldemTournament | null = null;
@@ -392,6 +409,30 @@ export class Room {
       kind, from: sender.seat, nickname: sender.nickname, spectator,
       target, targetName: this.memberAt(target).nickname,
     } satisfies Interaction);
+  }
+
+  sendEmote(socketId: string, kind: unknown): void {
+    if (!this.holdem && (!this.game || this.game.phase === 'over')) throw new Error('只能在对局中发送表情');
+    if (!isEmoteKind(kind)) throw new Error('表情类型无效');
+    const sender = this.sender(socketId);
+    const now = Date.now();
+    for (const [key, entry] of this.emotes) {
+      if (entry.until <= now) this.emotes.delete(key);
+    }
+    const existing = this.emotes.get(sender.token);
+    if (existing) throw new Error(`请等 ${Math.ceil((existing.until - now) / 1000)} 秒再发表情`);
+    const spectator = sender.seat < 0;
+    if (spectator) {
+      let activeSpectators = 0;
+      for (const entry of this.emotes.values()) {
+        if (entry.spectator) activeSpectators++;
+      }
+      if (activeSpectators >= EMOTE_SPECTATOR_LIMIT) throw new Error('观战表情太多，请稍后再试');
+    }
+    this.emotes.set(sender.token, { until: now + EMOTE_COOLDOWN_MS, spectator });
+    this.io.to(this.id).emit('emote:show', {
+      kind, from: sender.seat, nickname: sender.nickname, spectator,
+    } satisfies EmoteEvent);
   }
 
   setReady(seat: number, ready?: boolean): void {
@@ -1160,6 +1201,12 @@ export class RoomManager {
     const room = this.currentRoom(socket);
     if (room.id !== roomId) throw new Error('房间不匹配');
     room.interact(socket.id, kind, target);
+  }
+
+  sendEmote(socket: Socket, roomId: unknown, kind: unknown) {
+    const room = this.currentRoom(socket);
+    if (typeof roomId !== 'string' || room.id !== roomId) throw new Error('房间不匹配');
+    room.sendEmote(socket.id, kind);
   }
 
   startHoldem(socket: Socket) {

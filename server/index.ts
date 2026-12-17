@@ -5,7 +5,7 @@ import { Server } from 'socket.io';
 import { GameDatabase } from './db';
 import type { RoomMode } from './game';
 import type { HoldemAction } from './holdemHand';
-import { clientIp, RoomManager, type RoomKind } from './room';
+import { clientIp, EMOTE_COOLDOWN_MS, RoomManager, type RoomKind } from './room';
 import type { Card } from './rules';
 import type { TributeAction } from './tribute';
 
@@ -216,6 +216,13 @@ export function createAppServer(options: AppServerOptions = {}) {
       handleAction(ack, () => {
         rooms.interact(socket, payload?.roomId, payload?.kind, payload?.target);
         return { ok: true };
+      });
+    });
+
+    socket.on('emote:send', (payload: { roomId?: unknown; kind?: unknown } = {}, ack?: Ack) => {
+      handleAction(ack, () => {
+        rooms.sendEmote(socket, payload?.roomId, payload?.kind);
+        return { ok: true, cooldownMs: EMOTE_COOLDOWN_MS };
       });
     });
 

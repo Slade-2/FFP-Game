@@ -94,7 +94,7 @@ function toggleBgm() {
       <div class="setting-copy">
         <strong>对局与出牌动画</strong>
         <small v-if="reducedMotion">系统已开启减少动态效果，动画已自动停用</small>
-        <small v-else>出牌、头像互动、聊天弹幕、筹码与结算动效</small>
+        <small v-else>出牌、头像互动与全屏表情、聊天弹幕、筹码与结算动效</small>
       </div>
       <button
         type="button"
@@ -113,7 +113,7 @@ function toggleBgm() {
       <div class="setting-icon"><Volume2 :size="20" /></div>
       <div class="setting-copy">
         <strong>对局音效</strong>
-        <small>出牌、过牌、头像互动、行动提醒、下注与结算提示音</small>
+        <small>出牌、过牌、头像互动与表情、行动提醒、下注与结算提示音</small>
       </div>
       <button
         type="button"

@@ -151,7 +151,15 @@ function submit() {
         <strong class="truncate">{{ player.nickname }}</strong>
         <span>{{ state.actors.includes(player.seat) ? '正在操作' : state.losers.includes(player.seat) ? '贡牌方' : '收贡方' }}</span>
       </div>
-      <p data-spectator>观战中 · 换牌内容仅对参赛玩家可见</p>
+      <div class="spectator-bar" data-spectator>
+        <button
+          type="button" class="spectator-avatar" data-self-avatar data-no-tap-sfx
+          aria-label="观战发送全屏表情" title="点击发送全屏表情"
+        >
+          <i class="portrait cat-spectator" aria-hidden="true" /><span>表情</span>
+        </button>
+        <p>观战中 · 换牌内容仅对参赛玩家可见</p>
+      </div>
     </section>
     <div v-else class="trade-desk">
       <section class="ledger paper" :data-chat-avoid="mine && state.stage === 'take' ? '' : undefined" :class="{ active: ['give', 'take'].includes(state.stage) }">

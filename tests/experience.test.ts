@@ -2,8 +2,10 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HoldemState } from '../server/holdem';
+import { EMOTE_KINDS } from '../server/room';
 import type { TributeState } from '../server/tribute';
 import { AudioEngine, BGM_URL, findAudioStartOffset } from '../client/src/audio';
+import { EMOTE_LIST, EMOTE_SPECS, getEmoteSpec } from '../client/src/emotes';
 import {
   classifyGameOutcome,
   createBannerEffect,
@@ -119,13 +121,14 @@ describe('牌型动画分级与触发条件', () => {
     expect(getPlayEffect('FOUR').sfx).toBe('playFour');
   });
 
-  it('六种大牌型动画隆重度严格递增，同花顺最隆重且时长克制', () => {
+  it('六种大牌型动画隆重度严格递增，时长延长至 2 秒左右便于看清牌型', () => {
     const ladder = ['TRIPLE', 'STRAIGHT', 'FLUSH', 'FULL_HOUSE', 'FOUR_WITH_ONE', 'STRAIGHT_FLUSH'] as const;
     const specs = ladder.map(type => getPlayEffect(type));
 
     for (let i = 0; i < specs.length; i++) {
       expect(specs[i].isBig).toBe(true);
-      expect(specs[i].durationMs).toBeLessThanOrEqual(1100);
+      expect(specs[i].durationMs).toBeGreaterThanOrEqual(1700);
+      expect(specs[i].durationMs).toBeLessThanOrEqual(2400);
       expect(specs[i].particles).toBeGreaterThan(0);
       if (i > 0) {
         expect(specs[i].tier).toBeGreaterThan(specs[i - 1].tier);
@@ -133,6 +136,10 @@ describe('牌型动画分级与触发条件', () => {
         expect(specs[i].durationMs).toBeGreaterThan(specs[i - 1].durationMs);
       }
     }
+
+    const avg = specs.reduce((sum, s) => sum + s.durationMs, 0) / specs.length;
+    expect(avg).toBeGreaterThanOrEqual(1900);
+    expect(avg).toBeLessThanOrEqual(2150);
 
     const sf = specs[specs.length - 1];
     expect(sf.label).toBe('同花顺');
@@ -500,5 +507,50 @@ describe('音频引擎：自动播放合规、按需加载、单例不叠加与�
     const size = statSync(mp3Path).size;
     expect(size).toBeGreaterThan(50_000);
     expect(size).toBeLessThan(450_000);
+  });
+
+  it('六种茶楼全屏表情规格齐全，音效随手势解锁并独立于动画偏好生效', () => {
+    expect(EMOTE_LIST).toHaveLength(EMOTE_KINDS.length);
+    const cues = new Set<string>();
+    for (const kind of EMOTE_KINDS) {
+      const spec = getEmoteSpec(kind);
+      expect(spec).toEqual(EMOTE_SPECS[kind]);
+      expect(spec.label.length).toBeGreaterThan(0);
+      expect(spec.headline.length).toBeGreaterThan(0);
+      expect(spec.caption.length).toBeGreaterThan(0);
+      expect(spec.durationMs).toBeGreaterThanOrEqual(2000);
+      expect(spec.durationMs).toBeLessThanOrEqual(3000);
+      cues.add(spec.sfx);
+    }
+    expect(cues.size).toBe(EMOTE_KINDS.length);
+
+    // 即使动画关闭或减少动态效果开启，音效开关依然独立生效
+    expect(isAnimationsEffective({ animations: false }, true)).toBe(false);
+
+    const env = setupMockBrowser();
+    const engine = new AudioEngine();
+    engine.init({ sfx: true, bgm: false });
+
+    // 手势前静默
+    engine.play(EMOTE_SPECS.tea.sfx);
+    expect(env.createdContexts).toHaveLength(0);
+
+    // 解锁后 6 种表情音效均可合成播放
+    env.fireWindow('pointerdown');
+    for (const spec of EMOTE_LIST) {
+      const before = env.createdContexts[0].oscillators.length + env.createdContexts[0].sources.length;
+      engine.play(spec.sfx);
+      const after = env.createdContexts[0].oscillators.length + env.createdContexts[0].sources.length;
+      expect(after).toBeGreaterThan(before);
+    }
+
+    // 关闭音效后全部静默
+    const totalBefore = env.createdContexts[0].oscillators.length + env.createdContexts[0].sources.length;
+    engine.setPreferences({ sfx: false, bgm: false });
+    for (const spec of EMOTE_LIST) engine.play(spec.sfx);
+    const totalAfter = env.createdContexts[0].oscillators.length + env.createdContexts[0].sources.length;
+    expect(totalAfter).toBe(totalBefore);
+
+    engine.dispose();
   });
 });

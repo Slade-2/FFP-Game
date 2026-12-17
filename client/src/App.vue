@@ -9,6 +9,7 @@ import HoldemResults from './components/HoldemResults.vue';
 import PanelDialog from './components/PanelDialog.vue';
 import Results from './components/Results.vue';
 import ChatDanmaku from './components/ChatDanmaku.vue';
+import EmoteLayer from './components/EmoteLayer.vue';
 import InteractionLayer from './components/InteractionLayer.vue';
 import { audioEngine } from './audio';
 import { classifyGameOutcome, getPlayEffect } from './experience';
@@ -19,10 +20,11 @@ import type { Panel } from './types';
 const { prefs } = usePreferences();
 const {
   room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-  liveHoldem, holdemFinishedAt, subscribeLive, enter, sit, act, interact, leave, notify, reconnect,
+  emoteCooldownUntil, liveHoldem, holdemFinishedAt, subscribeLive, enter, sit, act, interact, sendEmote, leave, notify, reconnect,
 } = useGame();
 const panel = ref<Panel | null>(null);
 const interactions = ref<InstanceType<typeof InteractionLayer>>();
+const emotes = ref<InstanceType<typeof EmoteLayer>>();
 const playing = computed(() => room.value && (room.value.phase !== 'waiting' || !!standings.value) && seat.value !== null);
 const busy = computed(() => !connected.value || pending.value);
 const finishing = ref(false);
@@ -33,7 +35,13 @@ let outcomeTimer = 0;
 function onShellClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null;
   const button = target?.closest('button');
+  if (button?.hasAttribute('data-self-avatar')) {
+    interactions.value?.close();
+    void emotes.value?.pick(button);
+    return;
+  }
   if (button?.hasAttribute('data-avatar')) {
+    emotes.value?.close();
     void interactions.value?.pick(button);
     return;
   }
@@ -172,6 +180,9 @@ watch(token, value => {
     <ChatDanmaku v-if="room" :key="room.roomId" :seat="seat" :subscribe-live="subscribeLive" />
     <InteractionLayer v-if="room && room.phase !== 'waiting' && room.phase !== 'over'" ref="interactions"
       :key="room.roomId" :room="room" :subscribe-live="subscribeLive" @toss="interact" />
+    <EmoteLayer v-if="room && room.phase !== 'waiting' && room.phase !== 'over' && seat !== null" ref="emotes"
+      :key="room.roomId" :room="room" :seat="seat" :cooldown-until="emoteCooldownUntil"
+      :subscribe-live="subscribeLive" @send="sendEmote" />
     <PanelDialog
       v-if="panel" :panel="panel" :token="token" :seat="seat" :tribute="seat !== null && seat < 0 ? null : game.tribute" :mode="room?.mode"
       @panel="panel = $event"

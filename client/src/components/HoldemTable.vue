@@ -303,7 +303,8 @@ watch(() => mine.value?.rank, rank => {
           <Coins v-else :size="18" />
           底池 <b>{{ pot }}</b><span>{{ state.result?.showdown ? '摊牌' : streets[state.street] }}</span>
           <strong
-            v-if="activeEffect?.title" :key="activeEffect.id" class="pot-banner"
+            v-if="activeEffect?.title" :key="activeEffect.id"
+            class="pot-banner" :class="[activeEffect.kind, 'tier-' + activeEffect.tier]"
             :title="activeEffect.subtitle" :style="{ '--duration': activeEffect.durationMs + 'ms' }"
           >{{ activeEffect.title }}</strong>
         </div>
@@ -337,13 +338,14 @@ watch(() => mine.value?.rank, rank => {
         :data-chat-stop="p.own ? '' : undefined"
         :data-chip-seat="p.seat"
       >
-        <component v-if="p.cards.length" :is="p.own ? 'div' : 'button'" :data-avatar="p.seat" data-no-tap-sfx
+        <component v-if="p.cards.length" :is="p.own ? 'div' : 'button'" :data-avatar="p.own ? undefined : p.seat" data-no-tap-sfx
           :key="dealKey + '-' + p.cards.length" class="hole-pair" :aria-label="p.own ? '我的底牌' : p.member.nickname + '的底牌，点击互动'">
           <CardView v-for="(card, ci) in p.cards" :key="cardKey(card)" :card="card" :class="{ compact: !p.own }" :style="{ '--ci': ci }" />
         </component>
         <PlayerAvatar v-else :seat="p.seat" :viewer="seat" :name="p.member.nickname" />
         <div class="seat-lines">
           <div class="seat-name">
+            <PlayerAvatar v-if="p.own && p.cards.length" :seat="p.seat" :viewer="seat" :name="p.member.nickname" class="own-mini" />
             <span v-if="p.member.isBot" class="bot-tag" aria-label="机器人"><Bot :size="12" aria-hidden="true" />AI</span>
             <span class="truncate" :title="p.member.nickname">{{ p.member.nickname }}</span>
             <WifiOff v-if="!p.member.connected" aria-label="离线" :size="13" />
@@ -366,6 +368,12 @@ watch(() => mine.value?.rank, rank => {
           <Trophy :size="17" />
           <strong>{{ state.result.showdown ? '摊牌结果' : '其余玩家弃牌' }}</strong>
           <span v-if="mine?.rank && mine.rank > 1">已淘汰 · 第 {{ mine.rank }} 名</span>
+          <button
+            v-else-if="seat < 0" type="button" class="spectator-avatar compact" data-spectator data-self-avatar data-no-tap-sfx
+            aria-label="观战发送全屏表情" title="点击发送全屏表情"
+          >
+            <i class="portrait cat-spectator" aria-hidden="true" /><span>表情</span>
+          </button>
           <span>{{ last ? '比赛结算' : '下一手' }} <Countdown :deadline="state.deadline" /></span>
         </header>
         <div class="award-list">
@@ -382,7 +390,15 @@ watch(() => mine.value?.rank, rank => {
           </div>
         </div>
       </section>
-      <p v-else-if="seat < 0" class="watch-status" data-spectator>观战中 · {{ name(state.actor!) }} 正在行动</p>
+      <div v-else-if="seat < 0" class="spectator-bar watch-status" data-spectator>
+        <button
+          type="button" class="spectator-avatar" data-self-avatar data-no-tap-sfx
+          aria-label="观战发送全屏表情" title="点击发送全屏表情"
+        >
+          <i class="portrait cat-spectator" aria-hidden="true" /><span>表情</span>
+        </button>
+        <span>观战中 · {{ name(state.actor!) }} 正在行动</span>
+      </div>
       <HoldemControls
         v-else :seat="seat" :state="state" :pot="pot" :busy="busy"
         @act="(event, data) => emit('act', event, data)" @notify="emit('notify', $event)"

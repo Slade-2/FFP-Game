@@ -1,6 +1,6 @@
 import type { RoomMode } from '../../server/game';
 import type { ChatMessage } from '../../server/chat';
-import type { Interaction } from '../../server/room';
+import type { EmoteEvent, Interaction } from '../../server/room';
 import type { TributePlan, TributeState } from '../../server/tribute';
 
 export type GameMode = RoomMode;
@@ -126,6 +126,7 @@ export type Panel = 'leaderboard' | 'records' | 'rules' | 'review' | 'leave' | '
 
 export type LiveGameEventInput =
   | { kind: 'interaction'; interaction: Interaction }
+  | { kind: 'emote'; emote: EmoteEvent }
   | { kind: 'chat'; message: ChatMessage }
   | { kind: 'deal' }
   | { kind: 'play'; play: TablePlay }

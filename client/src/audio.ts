@@ -521,6 +521,12 @@ export class AudioEngine {
       case 'win': this.sfxWin(ctx, t); break;
       case 'lose': this.sfxLose(ctx, t); break;
       case 'champion': this.sfxChampion(ctx, t); break;
+      case 'emoteTea': this.sfxEmoteTea(ctx, t); break;
+      case 'emoteFortune': this.sfxEmoteFortune(ctx, t); break;
+      case 'emoteHurry': this.sfxEmoteHurry(ctx, t); break;
+      case 'emoteAdmire': this.sfxEmoteAdmire(ctx, t); break;
+      case 'emoteCheer': this.sfxEmoteCheer(ctx, t); break;
+      case 'emoteChill': this.sfxEmoteChill(ctx, t); break;
     }
   }
 
@@ -861,6 +867,85 @@ export class AudioEngine {
       this.pluck(ctx, at, f, 0.21, 0.48);
       if (i === 3 || i >= 5) this.bell(ctx, at, f, 0.14, 0.62);
     });
+  }
+
+  // --- Tea-Parlor Fullscreen Emote Synced Cues ---
+
+  private sfxEmoteTea(ctx: AudioContext, t: number) {
+    // Porcelain gaiwan lid clink -> gentle warm tea pour/steam -> serene pentatonic chime
+    this.bell(ctx, t + 0.11, 1760.0, 0.13, 0.28);
+    this.bell(ctx, t + 0.17, 2349.32, 0.09, 0.24);
+    this.noise(ctx, t + 0.22, 0.46, { filterType: 'bandpass', freq: 920, endFreq: 2150, q: 1.5, gain: 0.17, attack: 0.08 });
+    const notes = [587.33, 739.99, 880.0]; // D5 F#5 A5
+    notes.forEach((f, i) => {
+      this.pluck(ctx, t + 0.54 + i * 0.13, f, 0.17, 0.52);
+    });
+    this.bell(ctx, t + 0.80, 1174.66, 0.10, 0.56);
+  }
+
+  private sfxEmoteFortune(ctx: AudioContext, t: number) {
+    // Lucky-cat collar bell double ring -> cascading copper coin jingles -> celebratory flourish
+    this.bell(ctx, t + 0.06, 1174.66, 0.18, 0.36);
+    this.bell(ctx, t + 0.19, 1567.98, 0.19, 0.40);
+    const coins = [2580, 3180, 2860, 3520, 2940, 3760, 3340];
+    coins.forEach((f, i) => {
+      const at = t + 0.24 + i * 0.082;
+      this.tone(ctx, at, 0.11, f, { type: 'sine', gain: 0.10, attack: 0.002 });
+      this.tone(ctx, at, 0.08, f * 1.47, { type: 'sine', gain: 0.055, attack: 0.002 });
+    });
+    const notes = [587.33, 739.99, 880.0, 1174.66, 1479.98];
+    notes.forEach((f, i) => this.pluck(ctx, t + 0.36 + i * 0.095, f, 0.19, 0.44));
+  }
+
+  private sfxEmoteHurry(ctx: AudioContext, t: number) {
+    // Teahouse storyteller gavel double slam -> brisk bamboo clapper nudge
+    const slam = (at: number, pitch: number, gain: number) => {
+      this.drum(ctx, at, pitch, gain, 0.22);
+      this.tone(ctx, at, 0.11, pitch * 3.5, { type: 'triangle', endFreq: pitch * 1.6, gain: 0.30, attack: 0.002 });
+      this.noise(ctx, at, 0.075, { filterType: 'bandpass', freq: 1700, endFreq: 950, q: 1.8, gain: 0.40 });
+    };
+    slam(t + 0.13, 165, 0.50);
+    slam(t + 0.41, 185, 0.54);
+    for (const [dt, f] of [[0.68, 920], [0.80, 1080]] as const) {
+      this.tone(ctx, t + dt, 0.055, f, { type: 'triangle', endFreq: f * 0.65, gain: 0.20, attack: 0.002 });
+      this.noise(ctx, t + dt, 0.04, { filterType: 'bandpass', freq: 2400, q: 2.2, gain: 0.24 });
+    }
+  }
+
+  private sfxEmoteAdmire(ctx: AudioContext, t: number) {
+    // Silk folding fan crisp snap open -> graceful ascending pipa/guzheng arpeggio -> warm jade chime
+    this.noise(ctx, t + 0.12, 0.19, { filterType: 'bandpass', freq: 720, endFreq: 3300, q: 1.3, gain: 0.34, attack: 0.015 });
+    this.tone(ctx, t + 0.12, 0.07, 420, { type: 'triangle', endFreq: 860, gain: 0.12, attack: 0.004 });
+    const notes = [659.25, 739.99, 880.0, 987.77, 1174.66]; // E5 F#5 A5 B5 D6
+    notes.forEach((f, i) => this.pluck(ctx, t + 0.24 + i * 0.088, f, 0.19, 0.44));
+    this.bell(ctx, t + 0.64, 1174.66, 0.15, 0.58);
+  }
+
+  private sfxEmoteCheer(ctx: AudioContext, t: number) {
+    // Sizzling fuse -> staggered festive firecracker crackles -> ceremonial drum + warm gong
+    this.noise(ctx, t + 0.04, 0.19, { filterType: 'highpass', freq: 3300, q: 1.0, gain: 0.14 });
+    const pops = [0.22, 0.30, 0.37, 0.46, 0.53, 0.61, 0.69];
+    pops.forEach((dt, i) => {
+      const at = t + dt;
+      this.noise(ctx, at, 0.055, { filterType: 'bandpass', freq: 1950 + (i % 3) * 420, q: 1.4, gain: 0.36 });
+      this.tone(ctx, at, 0.06, 220 + (i % 2) * 55, { type: 'sine', endFreq: 75, gain: 0.24, attack: 0.002 });
+    });
+    this.drum(ctx, t + 0.76, 108, 0.52, 0.36);
+    this.drum(ctx, t + 0.90, 146, 0.42, 0.28);
+    this.tone(ctx, t + 0.78, 0.85, 220, { type: 'triangle', gain: 0.18, lpFreq: 1700 });
+    this.tone(ctx, t + 0.78, 0.72, 311, { type: 'sine', gain: 0.13 });
+    this.bell(ctx, t + 0.88, 1174.66, 0.16, 0.62);
+    this.bell(ctx, t + 0.98, 1479.98, 0.14, 0.60);
+  }
+
+  private sfxEmoteChill(ctx: AudioContext, t: number) {
+    // Tipped teacup knock & tea splash -> comic descending string slide -> autumn wind sigh
+    this.tone(ctx, t + 0.16, 0.10, 540, { type: 'sine', endFreq: 260, gain: 0.20, attack: 0.003 });
+    this.noise(ctx, t + 0.19, 0.28, { filterType: 'lowpass', freq: 1850, endFreq: 420, q: 0.9, gain: 0.30 });
+    this.tone(ctx, t + 0.30, 0.48, 493.88, { type: 'triangle', endFreq: 220.0, gain: 0.22, lpFreq: 1900 });
+    const sigh = [440.0, 369.99, 293.66, 246.94];
+    sigh.forEach((f, i) => this.pluck(ctx, t + 0.36 + i * 0.125, f, 0.15, 0.38));
+    this.noise(ctx, t + 0.76, 0.42, { filterType: 'bandpass', freq: 620, endFreq: 340, q: 1.6, gain: 0.14, attack: 0.08 });
   }
 }
 
