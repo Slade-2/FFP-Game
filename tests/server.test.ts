@@ -154,6 +154,29 @@ describe('M2 Socket.IO 打花全流程', () => {
       item.socketSeat === item.payload.seat
       && typeof item.payload.canRespond === 'boolean'
     ))).toBe(true);
+
+    // 结算公布后才看得到剩牌。补位不能继承原玩家的战绩、投票和准备状态。
+    const watcher = await connect(url, sockets);
+    const replay = onceSignal(watcher, 'game:over');
+    const watch = { roomId, nickname: '下一局玩家', spectator: true };
+    expect(await emitAck(watcher, 'room:join', watch)).toMatchObject({ ok: true, spectator: true });
+    expect((await replay).payload.remainingHands).toEqual(signal.payload.remainingHands);
+    expect((await emitAck(watcher, 'game:rematch', {})).ok).toBe(false);
+    await emitAck(clients[0], 'game:rematch', { vote: true });
+    const vacancy = onceSignal(watcher, 'room:state');
+    await emitAck(clients[2], 'room:leave', {});
+    expect((await vacancy).payload.players).toHaveLength(3);
+    const reset = onceSignal(watcher, 'room:state');
+    const seated = await emitAck(watcher, 'room:sit', {});
+    expect(seated).toMatchObject({ ok: true, seat: 2, reconnected: false });
+    expect(appServer.database.listMatches(seated.playerToken)).toEqual([]);
+    const state = (await reset).payload;
+    expect(state).toMatchObject({ phase: 'waiting', spectatorCount: 0 });
+    expect(state.players.every((p: { ready: boolean }) => !p.ready)).toBe(true);
+    expect(state.players[2]).toMatchObject({ nickname: watch.nickname, score: 0 });
+    const newDeal = onceSignal(watcher, 'game:deal');
+    await Promise.all([clients[0], clients[1], watcher, clients[3]].map(s => emitAck(s, 'room:ready', {})));
+    expect((await newDeal).payload.cards).toHaveLength(13);
   }, 15000);
 
   it('打朋友队友身份只出现在相关玩家的私有报文中', async () => {
@@ -318,6 +341,12 @@ describe('M2 Socket.IO 打花全流程', () => {
     expect(appServer.database.listMatches(tokens[(caller + 1) % 4])[0]).toMatchObject({
       mode: 'tribute', rank: null, scoreChange: -4,
     });
+    const viewer = await connect(url, sockets);
+    const watch = { roomId, nickname: '观众', spectator: true };
+    await emitAck(viewer, 'room:join', watch);
+    const publicEvents: unknown[] = [];
+    viewer.onAny((event, data) => publicEvents.push([event, data]));
+    const publicGive = onceSignal(viewer, 'game:tribute');
     const give = all('game:tribute');
     const initialHands = all('game:hand');
     const deadline = onceSignal(clients[caller], 'game:deadline');
@@ -326,6 +355,7 @@ describe('M2 Socket.IO 打花全流程', () => {
     expect(states.every(state => JSON.stringify(state) === JSON.stringify(states[0]))).toBe(true);
     expect(states[0].stage).toBe('give');
     expect(states[0].gifts).toHaveLength(6);
+    expect((await publicGive).payload).toMatchObject({ stage: 'give', gifts: [], returns: [] });
     const privateHands = (await initialHands).map(d => d.payload.cards);
     expect(privateHands.flat()).toHaveLength(52);
     expect(privateHands[caller]).toHaveLength(19);
@@ -342,8 +372,14 @@ describe('M2 Socket.IO 打花全流程', () => {
     expect((await hand).payload.cards).toEqual(privateHands[caller]);
     expect((await clock).payload.expiresAt).toBe(original.expiresAt);
     expect((await replay).payload).toMatchObject({ stage: 'return', actors: [caller], gifts: states[0].gifts });
+    const lateViewer = await connect(url, sockets);
+    lateViewer.onAny((event, data) => publicEvents.push([event, data]));
+    const publicReplay = onceSignal(lateViewer, 'game:tribute');
+    await emitAck(lateViewer, 'room:join', watch);
+    expect((await publicReplay).payload).toMatchObject({ stage: 'return', actors: [caller], gifts: [], returns: [] });
     const cards = states[0].gifts.map((item: Transfer) => item.card);
     const action = { stage: 'return', cards };
+    expect((await emitAck(viewer, 'game:exchange', action)).ok).toBe(false);
     expect(await emitAck(clients[(caller + 1) % 4], 'game:exchange', action)).toMatchObject({ ok: false });
     const call = Promise.race(clients.map((socket, seat) => onceSignal(socket, 'game:call-request').then(() => seat)));
     let next = all('game:tribute');
@@ -358,6 +394,9 @@ describe('M2 Socket.IO 打花全流程', () => {
       expect(await emitAck(clients[seat], 'game:exchange', { stage: 'pick', cards: [cards[i]] }))
         .toEqual({ ok: true });
     }
+    const seen = JSON.stringify(publicEvents);
+    expect(seen).not.toMatch(/game:(deal|hand|deadline|team-reveal|turn-control)|"card":/);
+    for (const token of tokens) expect(seen).not.toContain(token);
     for (const { payload } of await next) {
       expect(payload.stage).toBe('done');
       expect(payload.returns.every((item: Transfer) => item.to !== null)).toBe(true);

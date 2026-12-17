@@ -4,6 +4,7 @@ import type { Transfer } from '../../../server/tribute';
 import { cardKey } from '../cards';
 import type { Card, ScoreTotal } from '../types';
 import CardView from './CardView.vue';
+import PlayerAvatar from './PlayerAvatar.vue';
 
 const props = defineProps<{
   transfers: Transfer[];
@@ -12,6 +13,7 @@ const props = defineProps<{
   choosing?: boolean;
   selected?: number;
   busy?: boolean;
+  interactive?: boolean;
 }>();
 defineEmits<{ choose: [card: Card] }>();
 
@@ -32,13 +34,15 @@ function name(seat: number) {
     @click="choosing && to === null && $emit('choose', card)"
   >
     <span class="person">
-      <i class="portrait" :class="'cat-' + from" />
+      <PlayerAvatar v-if="interactive && (!choosing || to !== null)" :seat="from" :viewer="seat" :name="name(from)" />
+      <i v-else class="portrait" :class="'cat-' + from" />
       <span class="truncate" :title="name(from)">{{ name(from) }}</span>
     </span>
     <CardView class="compact" :card="card" />
     <ArrowRight class="flow" :size="18" />
     <span v-if="to !== null" :key="to" class="person target">
-      <i class="portrait" :class="'cat-' + to" />
+      <PlayerAvatar v-if="interactive" :seat="to" :viewer="seat" :name="name(to)" />
+      <i v-else class="portrait" :class="'cat-' + to" />
       <span class="truncate" :title="name(to)">{{ name(to) }}</span>
     </span>
     <span v-else class="choice">

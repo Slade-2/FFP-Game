@@ -1,11 +1,68 @@
 <script setup lang="ts">
-import { BookOpen, ChevronRight, Music, Sparkles, Volume2 } from '@lucide/vue';
+import { inject, ref, watch } from 'vue';
+import { BookOpen, ChevronRight, Copy, Music, Smartphone, Sparkles, Volume2 } from '@lucide/vue';
 import { audioEngine } from '../audio';
 import { usePreferences } from '../preferences';
+import { identityKey } from '../useGame';
 
+const props = defineProps<{ token: string; inRoom: boolean }>();
 defineEmits<{ rules: [] }>();
 const { prefs, reducedMotion, setPreference } = usePreferences();
 const bgmStatus = audioEngine.bgmStatus;
+const identity = inject(identityKey)!;
+const issued = ref('');
+const expiry = ref('');
+const code = ref('');
+const message = ref('');
+const failed = ref(false);
+const working = ref(false);
+let recovering = false;
+watch(() => props.token, token => {
+  issued.value = '';
+  if (token && recovering) {
+    recovering = false;
+    code.value = '';
+    failed.value = false;
+    message.value = '已在重连后确认接管成功，积分和战绩已恢复';
+  }
+});
+
+async function transfer(receive: boolean) {
+  if (working.value) return;
+  working.value = true;
+  recovering = false;
+  message.value = '';
+  failed.value = false;
+  try {
+    const reply = await (receive ? identity.bind(code.value) : identity.issue());
+    if (!reply.ok) {
+      recovering = receive && !!reply.transient;
+      failed.value = true;
+      message.value = reply.error;
+    } else if (reply.code && reply.expiresAt) {
+      issued.value = reply.code;
+      expiry.value = new Date(reply.expiresAt).toLocaleTimeString('zh-CN', { hour12: false });
+    } else {
+      code.value = issued.value = '';
+      message.value = '已接管「' + reply.nickname + '」的身份、积分和战绩';
+    }
+  } catch {
+    failed.value = true;
+    message.value = '浏览器未能保存凭证，请检查存储权限';
+  } finally {
+    working.value = false;
+  }
+}
+
+async function copyCode() {
+  failed.value = false;
+  try {
+    await navigator.clipboard.writeText(issued.value);
+    message.value = '迁移码已复制';
+  } catch {
+    message.value = '请长按迁移码复制';
+  }
+}
 
 function toggleAnimations() {
   audioEngine.unlockFromGesture();
@@ -37,7 +94,7 @@ function toggleBgm() {
       <div class="setting-copy">
         <strong>对局与出牌动画</strong>
         <small v-if="reducedMotion">系统已开启减少动态效果，动画已自动停用</small>
-        <small v-else>出牌、聊天弹幕、筹码与结算动效</small>
+        <small v-else>出牌、头像互动、聊天弹幕、筹码与结算动效</small>
       </div>
       <button
         type="button"
@@ -56,7 +113,7 @@ function toggleBgm() {
       <div class="setting-icon"><Volume2 :size="20" /></div>
       <div class="setting-copy">
         <strong>对局音效</strong>
-        <small>出牌、过牌、行动提醒、下注与结算提示音</small>
+        <small>出牌、过牌、头像互动、行动提醒、下注与结算提示音</small>
       </div>
       <button
         type="button"
@@ -96,6 +153,30 @@ function toggleBgm() {
       <strong>玩法说明</strong>
       <ChevronRight :size="19" />
     </button>
+    <details class="migration">
+      <summary class="setting-row"><span class="setting-icon"><Smartphone :size="20" /></span>身份迁移</summary>
+      <p>迁移码 10 分钟内可用一次，重新生成会让上个码失效。仅在自己的新设备上输入，请勿转发。</p>
+      <button v-if="token" class="secondary" :disabled="working" @click="transfer(false)">
+        {{ issued ? '重新生成' : '生成迁移码' }}
+      </button>
+      <p v-else>首次入座后可生成本机迁移码。</p>
+      <div v-if="issued" class="issued">
+        <strong>{{ issued }}</strong>
+        <button aria-label="复制迁移码" @click="copyCode"><Copy :size="18" /></button>
+        <small>{{ expiry }} 前有效</small>
+      </div>
+      <p v-if="inRoom">如要接管其他设备的身份，请先返回大厅。</p>
+      <form v-else @submit.prevent="transfer(true)">
+        <label for="migration-code">在这台设备接管身份</label>
+        <p>成功后旧设备将退出。{{ token ? '本机身份会被替换，若需保留，请先另存本机迁移码。' : '' }}</p>
+        <div class="input-wrap">
+          <input id="migration-code" v-model="code" autocomplete="off" autocapitalize="characters"
+            :spellcheck="false" maxlength="32" placeholder="输入原设备的迁移码" />
+        </div>
+        <button class="primary" :disabled="working || !code.trim()">接管身份</button>
+      </form>
+      <p v-if="message" role="status" :class="{ failed }">{{ message }}</p>
+    </details>
   </div>
 </template>
 
@@ -118,6 +199,19 @@ function toggleBgm() {
 
 .rules-link strong { margin-right: auto; font-weight: 650; }
 .rules-link > svg { color: var(--muted); margin-right: 14px; }
+.migration { border-top: 1px solid #e1d0b0; }
+.migration summary, .migration label { cursor: pointer; font-weight: 650; }
+.migration summary::-webkit-details-marker { display: none; }
+.migration summary::after { content: '＋'; margin-left: auto; margin-right: 14px; color: var(--muted); }
+.migration[open] summary::after { content: '−'; }
+.migration p { font-size: 13px; line-height: 1.6; margin: 0 0 8px; }
+.migration form { margin-top: 18px; }
+.migration .primary, .migration .secondary { width: 100%; margin: 6px 0; min-height: 40px; }
+.migration [role=status] { font-weight: 650; color: #17614c; margin-top: 10px; }
+.migration [role=status].failed { color: #a13221; }
+.issued { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding-block: 8px; }
+.issued strong { font: 700 clamp(14px, 4vw, 19px) monospace; user-select: all; -webkit-user-select: all; }
+.issued small { flex: 1 0 100%; text-align: center; }
 
 .setting-icon {
   flex: none;

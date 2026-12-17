@@ -4,7 +4,8 @@ import { ArrowLeft, ChevronRight, History, RefreshCw, Trophy, X } from '@lucide/
 import { modeNames, playNames, signed } from '../cards';
 import TransferList from './TransferList.vue';
 import SettingsPanel from './SettingsPanel.vue';
-import type { GameMode, GameState, LeaderboardPlayer, MatchHistory, Panel, ScoreTotal } from '../types';
+import PlayerStats from './PlayerStats.vue';
+import type { GameMode, GameState, LeaderboardPlayer, MatchHistory, Panel, ScoreTotal, PlayerStats as Stats } from '../types';
 
 const props = defineProps<{
   panel: Panel;
@@ -16,10 +17,13 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: []; leave: []; panel: [name: Panel] }>();
 const titles: Record<Panel, string> = {
-  rules: '玩法说明', review: '本局换牌记录', records: '对局记录', leaderboard: '积分榜', leave: '离开牌局？', settings: '设置',
+  rules: '玩法说明', review: '本局换牌记录', records: '我的战绩', leaderboard: '积分榜', leave: '离开牌局？', settings: '设置',
 };
 const dialog = ref<HTMLDialogElement>();
 const leaders = shallowRef<LeaderboardPlayer[]>([]);
+const profile = ref('');
+const stats = shallowRef<Stats>();
+const details = ref(false);
 const matches = shallowRef<MatchHistory[]>([]);
 const selected = shallowRef<MatchHistory>();
 const loading = ref(false);
@@ -30,28 +34,37 @@ const date = new Intl.DateTimeFormat('zh-CN', {
 let controller: AbortController | undefined;
 
 async function load() {
-  const history = props.panel === 'records';
-  if (history && !props.token) return;
-  controller = new AbortController();
+  const mine = props.panel === 'records';
+  if (mine && !props.token) return;
+  const path = mine ? (details.value ? '/api/matches' : '/api/stats')
+    : profile.value ? '/api/stats/' + profile.value : '/api/leaderboard?profiles=1';
+  controller?.abort();
+  const active = controller = new AbortController();
   loading.value = true;
   failed.value = false;
-  const timeout = window.setTimeout(() => controller?.abort(), 8000);
+  const timeout = window.setTimeout(() => active.abort(), 8000);
   try {
-    const response = await fetch(history ? '/api/matches' : '/api/leaderboard', {
-      headers: history ? { Authorization: 'Bearer ' + props.token } : {},
-      signal: controller.signal,
+    const response = await fetch(path, {
+      headers: mine ? { Authorization: 'Bearer ' + props.token } : {},
+      signal: active.signal,
     });
     const data = await response.json();
     if (!response.ok || !data.ok) throw Error();
-    if (history) matches.value = data.matches;
+    if (active !== controller) return;
+    if (data.matches) matches.value = data.matches;
+    else if (data.stats) stats.value = data.stats;
     else leaders.value = data.players;
   } catch {
-    failed.value = true;
+    if (active === controller) failed.value = true;
   } finally {
     window.clearTimeout(timeout);
-    loading.value = false;
+    if (active === controller) loading.value = false;
   }
 }
+
+watch([profile, details, selected], () => {
+  if (dialog.value) dialog.value.scrollTop = 0;
+});
 
 onMounted(() => {
   dialog.value?.showModal();
@@ -70,8 +83,10 @@ watch(() => props.panel, panel => {
     <section class="paper modal">
       <header>
         <button v-if="panel === 'rules'" class="rules-back" aria-label="返回设置" @click="emit('panel', 'settings')"><ArrowLeft :size="20" /></button>
-        <h2 id="panel-title">{{ titles[panel] }}</h2>
-        <button v-if="panel === 'leaderboard'" aria-label="刷新积分榜" :disabled="loading" @click="load"><RefreshCw :size="18" /></button>
+        <button v-if="profile" aria-label="返回积分榜" :disabled="loading" @click="profile = ''; failed = false"><ArrowLeft :size="20" /></button>
+        <button v-if="details" aria-label="返回我的战绩" :disabled="loading" @click="details = false; selected = undefined; failed = false"><ArrowLeft :size="20" /></button>
+        <h2 id="panel-title">{{ profile ? '玩家战绩' : details ? '对局明细' : titles[panel] }}</h2>
+        <button v-if="panel === 'leaderboard' && !profile" aria-label="刷新积分榜" :disabled="loading" @click="load"><RefreshCw :size="18" /></button>
         <button aria-label="关闭" @click="emit('close')"><X :size="22" /></button>
       </header>
       <component
@@ -88,17 +103,18 @@ watch(() => props.panel, panel => {
           <TransferList :transfers="tribute.returns" :players="players" :seat="seat" />
         </section>
       </component>
-      <SettingsPanel v-if="panel === 'settings'" @rules="emit('panel', 'rules')" />
+      <SettingsPanel v-if="panel === 'settings'" :token="token" :in-room="seat !== null" @rules="emit('panel', 'rules')" />
       <div v-else-if="panel === 'leave'" class="confirm">
-        <p v-if="mode === 'holdem'">离开后仍保留座位并照常下盲。超时能过则过，否则弃牌。凭原房号可重新入座，比赛照常计分。</p>
+        <p v-if="seat !== null && seat < 0">结束观战并返回大厅，牌局将继续。</p>
+        <p v-else-if="mode === 'holdem'">离开后仍保留座位并照常下盲。超时能过则过，否则弃牌。凭原房号可重新入座，比赛照常计分。</p>
         <p v-else>离开后将由系统托管，本局仍按原规则结算。</p>
         <div><button class="secondary" @click="emit('close')">继续游戏</button>
           <button class="primary" @click="emit('leave')">确认离开</button></div>
       </div>
       <article v-else-if="panel === 'rules'" class="instructions">
         <details v-if="!mode || mode === 'holdem'" :open="mode === 'holdem'" class="holdem-rules">
-          <summary>德州扑克 · 真人锦标赛</summary>
-          <p>2–6 人，房主开始时锁定在线席位，每人 1500 筹码。无前注、重购和增购。开赛后不能补位，剩一人时夺冠。</p>
+          <summary>德州扑克 · 锦标赛</summary>
+          <p>2–6 人，房主可在赛前增减机器人。开赛时锁定在线席位，每人 1500 筹码。无前注、重购和增购。开赛后不能补位，剩一人时夺冠。</p>
           <h3>发牌与下注</h3>
           <p>每人两张底牌，先下注，依次发三张翻牌、一张转牌、一张河牌，每次发牌后再下注。庄家 D 顺时针轮换，左侧两位依次下小盲和大盲。单挑时庄家下小盲。翻牌前从大盲左侧开始，以后从庄家左侧开始。</p>
           <p>可弃牌、过牌、跟注、加注或全下。加注到的金额包含本轮已下的筹码，增量至少为上次完整加注的增量，首次至少一个大盲。短全下不会让已行动的玩家重新获得加注权。预选跟注只对当前金额有效。</p>
@@ -107,6 +123,7 @@ watch(() => props.panel, panel => {
           <p>从七张中取最大的五张。由大到小为同花顺、四条、葫芦、同花、顺子、三条、两对、一对、高牌。A 可作最大牌，也可组成最小的 A–2–3–4–5。依次比关键点数和踢脚，花色不分大小。</p>
           <p>全下只能赢取自己投入范围内的池。主池与各边池独立结算，无人跟注的多余筹码退回。平手均分，余筹从庄家左侧起顺时针分给赢家。</p>
           <h3>升盲与积分</h3>
+          <p>机器人参加比赛但不计分，结算按真人之间的名次计分。只有一名真人时为练习局，不计入总分和战绩。</p>
           <p>每 5 分钟升一级，下一手生效。小盲/大盲依次为 10/20、15/30、25/50、50/100、75/150、100/200、150/300、200/400、300/600、400/800、600/1200、800/1600、1000/2000、1500/3000、2000/4000，此后从 3000/6000、4000/8000 起每两级翻倍。</p>
           <p>手牌结算后筹码归零即淘汰，越晚淘汰名次越高。同手比较手初筹码，多者在前，相同则并列。N 人赛第 i 名得 (N + 1 − 2i) × 2 分，六人依次为 +10、+6、+2、−2、−6、−10。并列平分所占名次的积分，总和为零。测试房不记分。</p>
         </details>
@@ -139,11 +156,15 @@ watch(() => props.panel, panel => {
         {{ failed ? '加载失败' : '正在加载…' }}
         <button v-if="failed" class="secondary" @click="load">重试</button>
       </div>
+      <PlayerStats v-else-if="stats && (profile || (panel === 'records' && !details))"
+        :stats="stats" :personal="!profile" @details="details = true; load()" />
       <template v-else-if="panel === 'leaderboard'">
         <ol v-if="leaders.length" class="standings">
-          <li v-for="(player, i) in leaders" :key="i">
-            <b>{{ i + 1 }}</b><strong class="truncate">{{ player.nickname }}</strong>
-            <span>{{ signed(player.score) }}</span>
+          <li v-for="(player, i) in leaders" :key="player.publicId">
+            <button class="profile-link" @click="profile = player.publicId; load()">
+              <b>{{ i + 1 }}</b><strong class="truncate">{{ player.nickname }}</strong>
+              <span>{{ signed(player.score) }}</span><ChevronRight :size="16" />
+            </button>
           </li>
         </ol>
         <p v-else class="empty"><Trophy /> 暂无积分排名</p>
@@ -169,3 +190,9 @@ watch(() => props.panel, panel => {
     </section>
   </dialog>
 </template>
+
+<style scoped>
+.standings li:has(.profile-link) { padding-block: 0; }
+.profile-link { width: 100%; min-height: 48px; gap: 10px; }
+.profile-link svg { color: var(--muted); }
+</style>

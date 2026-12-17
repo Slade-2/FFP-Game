@@ -31,11 +31,13 @@ async function createHarness(options: {
     appServer.httpServer.listen(0, '127.0.0.1', resolve);
   });
   const address = appServer.httpServer.address() as AddressInfo;
-  return {
+  const harness: ServerHarness = {
     appServer,
     url: `http://127.0.0.1:${address.port}`,
     sockets: [],
   };
+  harnesses.push(harness);
+  return harness;
 }
 
 async function connect(harness: ServerHarness): Promise<ClientSocket> {
@@ -173,6 +175,102 @@ describe('会话与私有状态隔离', () => {
       await withTimeout(replaced, 500);
       expect(controls).toEqual(actor === index ? ['control', 'deadline'] : []);
       expect((await emitAck(sockets[index], 'room:leave', {})).ok).toBe(false);
+    }
+  });
+});
+
+describe('设备接管与公开战绩接口', () => {
+  it('并发接管仅一次成功，同时撤销原设备的大厅和房间会话，失败设备仍保留自身身份', async () => {
+    const h = await createHarness();
+    const [old, lobby, a, b] = await Promise.all(Array.from({ length: 4 }, () => connect(h)));
+    const { playerToken } = await emitAck(old, 'room:create', { nickname: '原身份' });
+    await emitAck(lobby, 'identity:check', { playerToken });
+    const previous = await Promise.all([a, b].map(async (socket, i) => {
+      const account = await emitAck(socket, 'room:create', { nickname: '本地' + i });
+      await emitAck(socket, 'room:leave', {});
+      return account.playerToken;
+    }));
+    const notices = Promise.all([old, lobby].map(socket => once(socket, 'identity:revoked')));
+    const { code } = await emitAck(old, 'identity:issue', { playerToken });
+    const next = ['t_' + '1'.repeat(64), 't_' + '2'.repeat(64)];
+    const replies = await Promise.all([a, b].map((s, i) => emitAck(s, 'identity:bind', { code, next: next[i] })));
+    await withTimeout(notices, 1000);
+    expect(replies.filter(r => r.ok)).toHaveLength(1);
+    const winner = replies.findIndex(r => r.ok);
+    const loser = 1 - winner;
+    expect(replies[loser].error).toContain('已使用');
+    expect(h.appServer.database.authenticate(playerToken)).toBeUndefined();
+    expect(h.appServer.database.authenticate(next[winner])?.nickname).toBe('原身份');
+    expect(h.appServer.database.authenticate(next[loser])).toBeUndefined();
+    expect(h.appServer.database.authenticate(previous[loser])?.nickname).toBe('本地' + loser);
+  });
+
+  it('连续错误与无效的新凭证都不会消耗有效的迁移码', async () => {
+    const h = await createHarness();
+    const [old, receiver] = await Promise.all([connect(h), connect(h)]);
+    const { playerToken } = await emitAck(old, 'room:create', { nickname: '原身份' });
+    const { code } = await emitAck(old, 'identity:issue', { playerToken });
+    const next = 't_' + '9'.repeat(64);
+    expect((await emitAck(receiver, 'identity:bind', { code, next: playerToken })).ok).toBe(false);
+    for (let i = 0; i < 9; i++) {
+      expect((await emitAck(receiver, 'identity:bind', { code: '123', next })).error).toContain('格式错误');
+    }
+    expect((await emitAck(receiver, 'identity:bind', { code, next })).error).toContain('尝试次数过多');
+    expect(h.appServer.database.authenticate(playerToken)?.nickname).toBe('原身份');
+    expect((await emitAck(await connect(h), 'identity:bind', { code, next })).ok).toBe(true);
+  });
+
+  it('旧连接立即丧失座位，新设备找回原手牌且私有凭证不出现在公共报文、战绩或排行', async () => {
+    const h = await createHarness();
+    const { sockets, joins, roomId } = await createFourPlayerGame(h, 'dahua');
+    const [original, peer] = sockets;
+    const old = joins[0].playerToken;
+    const incoming = await connect(h);
+    const other = await emitAck(incoming, 'room:create', { nickname: '另一个身份' });
+    const deal = once(original, 'game:deal');
+    const packets: unknown[] = [];
+    peer.onAny((event, data) => packets.push({ event, data }));
+    await Promise.all(sockets.map(s => emitAck(s, 'room:ready', {})));
+    const { code } = await emitAck(original, 'identity:issue', { playerToken: old });
+    const next = 't_' + 'c'.repeat(64);
+    expect((await emitAck(incoming, 'identity:bind', { code, next })).ok).toBe(false);
+    await emitAck(incoming, 'room:leave', {});
+    expect((await emitAck(incoming, 'identity:bind', { code: '123', next })).ok).toBe(false);
+    expect((await emitAck(incoming, 'identity:check', { playerToken: other.playerToken })).nickname).toBe('另一个身份');
+    const revoked = once(original, 'identity:revoked');
+    expect(await emitAck(incoming, 'identity:bind', { code, next })).toEqual({ ok: true, nickname: '玩家1' });
+    await withTimeout(revoked, 500);
+    for (const [event, payload] of [
+      ['game:pass', {}], ['room:join', { roomId, playerToken: old }], ['room:create', { playerToken: old }],
+      ['identity:issue', { playerToken: old }], ['identity:bind', { code, next: 't_' + 'a'.repeat(64) }],
+      ['chat:send', { text: '旧设备' }],
+    ] as const) expect((await emitAck(original, event, payload)).ok).toBe(false);
+    const replay = once(incoming, 'game:deal');
+    expect(await emitAck(incoming, 'room:join', { playerToken: next, roomId }))
+      .toMatchObject({ ok: true, playerToken: next, seat: 0, reconnected: true });
+    expect(await withTimeout(replay, 500)).toEqual(await deal);
+    h.appServer.database.recordMatch({
+      roomId: '1111', mode: 'dahua', rankings: [0, 1, 2, 3], scoreChanges: [4, 2, -2, -4],
+      players: joins.map(({ playerToken }, seat) => ({ seat, nickname: '玩家' + (seat + 1), token: playerToken })),
+    });
+    const get = async (path: string, key?: string) => (await fetch(h.url + path,
+      { headers: key ? { Authorization: 'Bearer ' + key } : {} })).json();
+    const board = await get('/api/leaderboard?profiles=1');
+    const id = board.players[0].publicId;
+    const otherStats = await get('/api/stats/' + id);
+    expect(otherStats).toEqual(await get('/api/stats', next));
+    expect(otherStats.stats).toMatchObject({ score: 4, games: 1, firsts: 1, winRate: 1 });
+    expect(Object.keys(otherStats.stats.recent[0]).sort()).toEqual(['createdAt', 'mode', 'rank', 'scoreChange']);
+    expect((await get('/api/stats/' + old)).ok).toBe(false);
+    expect((await get('/api/stats', old)).ok).toBe(false);
+    expect((await get('/api/matches?token=' + old)).matches).toEqual([]);
+    expect((await get('/api/matches', id)).matches).toEqual([]);
+    expect((await emitAck(original, 'room:create', { playerToken: id })).ok).toBe(false);
+    const history = await get('/api/matches', next);
+    expect(history.matches).toHaveLength(1);
+    const publicData = JSON.stringify({ board, otherStats, history, packets });
+    for (const secret of [code, next, other.playerToken, ...joins.map(j => j.playerToken)]) {
+      expect(publicData).not.toContain(secret);
     }
   });
 });

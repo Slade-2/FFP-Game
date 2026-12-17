@@ -219,6 +219,7 @@
 .bottom.current::after { top: -6px; }
 .headshot { position: relative; width: var(--portrait); flex: none; line-height: 0; }
 .headshot .portrait { width: 100%; }
+.headshot :is(.team, svg) { pointer-events: none; }
 .offline .portrait { filter: grayscale(1); }
 .headshot > svg { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%,-50%); background: #132d28; border-radius: 20%; }
 .team {

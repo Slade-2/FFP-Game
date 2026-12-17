@@ -69,7 +69,7 @@ const mine = computed(() => !props.game.result && props.game.turn?.seat === prop
 const locked = computed(() => Boolean(props.game.result || props.busy || props.game.calling
   || (mine.value && props.game.canRespond === false)));
 const canPass = computed(() => mine.value && props.game.turn?.table);
-const sideOf = (seat: number) => ['bottom', 'right', 'top', 'left'][(seat - props.seat + 4) % 4];
+const sideOf = (seat: number) => ['bottom', 'right', 'top', 'left'][(seat - Math.max(0, props.seat) + 4) % 4];
 const players = computed(() => props.room.players.map(player => ({
   player, side: sideOf(player.seat),
   count: props.game.result?.remainingHands[player.seat].length ?? props.game.turn?.cardCounts[player.seat] ?? 13,
@@ -236,11 +236,11 @@ onUnmounted(() => {
     <header class="game-header">
       <button aria-label="离开牌局" @click="emit('panel', 'leave')"><LogOut :size="20" /></button>
       <strong :aria-label="modeNames[room.mode]">{{ room.mode === 'dahua' ? '打花' : '打朋友' }}</strong>
-      <button v-if="game.tribute?.stage === 'done'" class="review-button" @click="emit('panel', 'review')">
+      <button v-if="game.tribute?.stage === 'done' && seat >= 0" class="review-button" @click="emit('panel', 'review')">
         <ArrowLeftRight :size="16" />换牌记录
       </button>
       <em v-else-if="room.mode !== 'dahua'" class="variant">{{ room.mode === 'tribute' ? '贡牌' : '积分' }}</em>
-      <span class="room-code">{{ room.testing ? '测试' : '房间' }} {{ room.roomId }}</span>
+      <span class="room-code">{{ seat < 0 ? '观战' : room.testing ? '测试' : '房间' }} {{ room.roomId }}</span>
       <CalledCard v-if="game.call" :call="game.call" :players="game.result?.totals ?? room.players" />
       <RoomChat :key="String(game.calling)" :seat="seat" />
       <button aria-label="设置" @click="emit('panel', 'settings')"><Settings :size="20" /></button>
@@ -312,7 +312,8 @@ onUnmounted(() => {
         @call="emit('act', 'game:call', $event)"
       />
     </div>
-    <section class="hand-zone" aria-label="我的手牌">
+    <section v-if="seat < 0" class="hand-zone"><p data-spectator>观战中 · 只显示公开牌面</p></section>
+    <section v-else class="hand-zone" aria-label="我的手牌">
       <div
         v-if="game.hand.length" :key="dealStamp" class="hand" @contextmenu.prevent
         @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="cancelDrag" @lostpointercapture="cancelDrag"

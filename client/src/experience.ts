@@ -4,6 +4,7 @@ import { playNames } from './cards';
 import type { Card, GameOver } from './types';
 
 export type SfxCue =
+  | 'throw' | 'water' | 'tomato' | 'egg'
   | 'uiTap'
   | 'cardSelect'
   | 'deal'

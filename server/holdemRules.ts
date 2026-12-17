@@ -126,6 +126,10 @@ export interface Standing {
   scoreChange: number;
 }
 
+export function placeScore(first: number, last: number, entrants: number): number {
+  return (entrants + 1 - first - last) * 2;
+}
+
 // 仅传入本手刚淘汰的玩家。并列者占据连续名次，等差数列的均分等于首尾两项的平均值。
 export function placeEliminations(
   eliminated: { seat: number; startingChips: number }[], remaining: number, entrants: number,
@@ -137,7 +141,7 @@ export function placeEliminations(
     let end = i + 1;
     while (ordered[end]?.startingChips === ordered[i].startingChips) end++;
     const last = remaining + end;
-    const scoreChange = (entrants + 1 - rank - last) * 2;
+    const scoreChange = placeScore(rank, last, entrants);
     while (i < end) result.push({ seat: ordered[i++].seat, rank, scoreChange });
   }
   return result;

@@ -9,6 +9,8 @@ import CalledCard from './CalledCard.vue';
 import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 import RoomChat from './RoomChat.vue';
+import ReportButton from './ReportButton.vue';
+import { tableReport } from '../report';
 
 const props = defineProps<{
   room: RoomState;
@@ -19,9 +21,10 @@ const props = defineProps<{
   busy: boolean;
   hasReview: boolean;
 }>();
-defineEmits<{ vote: [value: boolean]; leave: []; records: []; review: []; panel: [name: Panel] }>();
+defineEmits<{ vote: [value: boolean]; sit: []; leave: []; records: []; review: []; panel: [name: Panel] }>();
 const { animationsActive } = usePreferences();
-const outcome = computed(() => classifyGameOutcome(props.result, props.seat));
+const report = computed(() => tableReport(props.room, props.result));
+const outcome = computed(() => props.seat < 0 ? 'neutral' : classifyGameOutcome(props.result, props.seat));
 const petals = Array.from({ length: 12 }, (_, i) => ({
   id: i,
   left: `${8 + i * 7.6}%`,
@@ -34,6 +37,7 @@ const nextRound = computed(() => {
   const plan = props.result.nextTribute;
   if (!plan) return '头包尾 · 下局免贡';
   const kind = plan.winners.length !== 2 ? '独打' : plan.giveCount === 2 ? '双贡' : '单贡';
+  if (props.seat < 0) return '原桌再开 · ' + kind;
   return kind + (plan.winners.includes(props.seat)
     ? ` · 下局收贡 ${plan.returnCount} 张，再还贡 ${plan.returnCount} 张`
     : ` · 下局贡出最大的 ${plan.giveCount} 张`);
@@ -63,7 +67,8 @@ const rows = computed(() => props.result.rankings.map(seat => {
       </div>
       <header>
         <div class="title">
-          <h1><Trophy class="cup" />{{ result.rankings[0] === seat ? '拿下头游' : '本局结算' }}</h1>
+          <h1><Trophy class="cup" />{{ seat < 0 ? '观战结算' : result.rankings[0] === seat ? '拿下头游' : '本局结算' }}</h1>
+          <ReportButton :report="report" />
           <RoomChat :seat="seat" />
           <button class="icon-btn" aria-label="设置" @click="$emit('panel', 'settings')">
             <Settings :size="18" />
@@ -110,12 +115,15 @@ const rows = computed(() => props.result.rankings.map(seat => {
       <div v-if="room.mode === 'tribute'" class="next-round">{{ nextRound }}</div>
       <footer data-chat-stop>
         <button @click="$emit('leave')">返回大厅</button>
-        <button class="primary" :disabled="busy || room.players.length !== 4" @click="$emit('vote', !voted)">
+        <button v-if="seat < 0" class="primary" :disabled="busy || room.players.length === 4" @click="$emit('sit')">
+          {{ room.players.length === 4 ? '观战中 · 等待下一局' : '入座参加下一局' }}
+        </button>
+        <button v-else class="primary" :disabled="busy || room.players.length !== 4" @click="$emit('vote', !voted)">
           {{ room.players.length !== 4 ? '有玩家已离开' : voted ? '取消投票' : '再来一局' }}
           <small v-if="rematch?.count">{{ rematch.count }}/4</small>
           <Countdown v-if="rematch?.expiresAt" :deadline="rematch.expiresAt" />
         </button>
-        <button @click="$emit('records')"><History :size="16" />对局记录</button>
+        <button @click="$emit('records')"><History :size="16" />我的战绩</button>
       </footer>
     </section>
   </main>

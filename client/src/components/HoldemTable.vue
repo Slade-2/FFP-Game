@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { Coins, LogOut, Settings, Timer, Trophy, WifiOff } from '@lucide/vue';
+import { Bot, Coins, LogOut, Settings, Timer, Trophy, WifiOff } from '@lucide/vue';
 import type { HoldemState } from '../../../server/holdem';
 import { audioEngine } from '../audio';
 import {
@@ -14,6 +14,7 @@ import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 import HoldemControls from './HoldemControls.vue';
 import RoomChat from './RoomChat.vue';
+import PlayerAvatar from './PlayerAvatar.vue';
 import TableEffects from './TableEffects.vue';
 
 const props = defineProps<{ state: HoldemState; room: RoomState; seat: number; busy: boolean; live: boolean }>();
@@ -90,14 +91,14 @@ function pulseSeats(entries: Array<[number, 'bet' | 'allin' | 'out']>, ms = 680)
 const streets = { preflop: '翻牌前', flop: '翻牌', turn: '转牌', river: '河牌' };
 const actions = { check: '过牌', call: '跟注', raise: '加注', allin: '全下', fold: '弃牌' };
 const pot = computed(() => props.state.pots.reduce((total, amount) => total + amount, 0));
-const mine = computed(() => props.state.players.find(p => p.seat === props.seat)!);
+const mine = computed(() => props.state.players.find(p => p.seat === props.seat));
 const last = computed(() => props.state.players.some(p => p.rank === 1));
 const name = (seat: number) => props.room.players.find(p => p.seat === seat)?.nickname;
 const tied = (rank: number) => props.state.players.filter(p => p.rank === rank).length > 1;
 const potLabel = (i: number) => i ? '边池' + i : '主池';
 const seats = computed(() => {
   const { players, button, smallSeat, bigSeat, actor, result } = props.state;
-  const origin = players.findIndex(p => p.seat === props.seat);
+  const origin = Math.max(0, players.findIndex(p => p.seat === props.seat));
   // 固定自己在下方，其余按实际座次顺时针排布。淘汰后也保留原位。
   const slots = [[], [], [0, 3], [0, 2, 4], [0, 1, 3, 5], [0, 1, 2, 4, 5], [0, 1, 2, 3, 4, 5]];
   return players.map((p, i) => {
@@ -271,7 +272,7 @@ watch(animationsActive, active => {
 watch(() => props.state, (next, prev) => {
   handleHoldemDiff(prev, next);
 }, { flush: 'post' });
-watch(() => mine.value.rank, rank => {
+watch(() => mine.value?.rank, rank => {
   if (rank && rank > 1) emit('notify', '你已淘汰 · ' + (tied(rank) ? '并列' : '') + '第 ' + rank + ' 名');
 });
 </script>
@@ -281,7 +282,7 @@ watch(() => mine.value.rank, rank => {
     <header class="holdem-header">
       <button aria-label="离开牌局" @click="emit('panel', 'leave')"><LogOut :size="19" /></button>
       <strong>德州</strong>
-      <span class="room-code">{{ room.testing ? '测试' : '房间' }} {{ room.roomId }}</span>
+      <span class="room-code">{{ seat < 0 ? '观战' : room.testing ? '测试' : '房间' }} {{ room.roomId }}</span>
       <div class="blind-bar" aria-label="盲注级别">
         <b>第 {{ state.level }} 级</b>
         <span>盲注 {{ state.small }}/{{ state.big }}</span>
@@ -336,12 +337,14 @@ watch(() => mine.value.rank, rank => {
         :data-chat-stop="p.own ? '' : undefined"
         :data-chip-seat="p.seat"
       >
-        <div v-if="p.cards.length" :key="dealKey + '-' + p.cards.length" class="hole-pair" :aria-label="p.own ? '我的底牌' : p.member.nickname + '的底牌'">
+        <component v-if="p.cards.length" :is="p.own ? 'div' : 'button'" :data-avatar="p.seat" data-no-tap-sfx
+          :key="dealKey + '-' + p.cards.length" class="hole-pair" :aria-label="p.own ? '我的底牌' : p.member.nickname + '的底牌，点击互动'">
           <CardView v-for="(card, ci) in p.cards" :key="cardKey(card)" :card="card" :class="{ compact: !p.own }" :style="{ '--ci': ci }" />
-        </div>
-        <i v-else class="portrait" :class="'cat-' + p.seat" />
+        </component>
+        <PlayerAvatar v-else :seat="p.seat" :viewer="seat" :name="p.member.nickname" />
         <div class="seat-lines">
           <div class="seat-name">
+            <Bot v-if="p.member.isBot" :size="15" color="#f6d18b" aria-label="机器人" />
             <span class="truncate" :title="p.member.nickname">{{ p.member.nickname }}</span>
             <WifiOff v-if="!p.member.connected" aria-label="离线" :size="13" />
             <Countdown v-if="p.active" :deadline="state.deadline" />
@@ -362,7 +365,7 @@ watch(() => mine.value.rank, rank => {
         <header>
           <Trophy :size="17" />
           <strong>{{ state.result.showdown ? '摊牌结果' : '其余玩家弃牌' }}</strong>
-          <span v-if="mine.rank && mine.rank > 1">已淘汰 · 第 {{ mine.rank }} 名</span>
+          <span v-if="mine?.rank && mine.rank > 1">已淘汰 · 第 {{ mine.rank }} 名</span>
           <span>{{ last ? '比赛结算' : '下一手' }} <Countdown :deadline="state.deadline" /></span>
         </header>
         <div class="award-list">
@@ -379,6 +382,7 @@ watch(() => mine.value.rank, rank => {
           </div>
         </div>
       </section>
+      <p v-else-if="seat < 0" class="watch-status" data-spectator>观战中 · {{ name(state.actor!) }} 正在行动</p>
       <HoldemControls
         v-else :seat="seat" :state="state" :pot="pot" :busy="busy"
         @act="(event, data) => emit('act', event, data)" @notify="emit('notify', $event)"

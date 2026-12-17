@@ -11,6 +11,15 @@
   margin: auto;
 }
 .exchange .game-header { min-height: clamp(52px, 8dvh, 76px); padding: 0; }
+.watch-exchange { width: min(440px, 100%); padding: 20px 24px; place-self: center; text-align: center; }
+.watch-exchange > div { display: flex; gap: 12px; align-items: center; margin-block: 8px; }
+.watch-exchange span { margin-left: auto; flex: none; font-size: 14px; }
+.watch-exchange p { color: var(--muted); font-size: 13px; }
+@media (max-height: 450px) {
+  .watch-exchange h2 { font-size: 16px; }
+  .watch-exchange .portrait { width: 26px; }
+  .watch-exchange > div { margin-block: 3px; }
+}
 .exchange .stage-nav, .ledger header, .pending-player, .trade-action, .trade-prompt, .hand-grid {
   display: flex;
   justify-content: center;

@@ -95,7 +95,7 @@ onUnmounted(() => { chat.open = false; });
       <header><strong>房间聊天</strong><button aria-label="关闭聊天" @click="chat.open = false"><X :size="20" /></button></header>
       <ol ref="log" aria-live="polite" aria-label="聊天记录">
         <li v-for="message in chat.messages" :key="message.id" :class="{ mine: message.seat === seat }">
-          <bdi>{{ message.nickname }}</bdi><span>{{ message.text }}</span>
+          <bdi>{{ message.spectator ? '观战 · ' : '' }}{{ message.nickname }}</bdi><span>{{ message.text }}</span>
         </li>
         <li v-if="!chat.messages.length" class="quiet">向同桌好友打个招呼吧</li>
       </ol>

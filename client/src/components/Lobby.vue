@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { ArrowLeft, ArrowRight, Bot, Check, Copy, Hash, Plus, UserRound } from '@lucide/vue';
+import { ArrowLeft, ArrowRight, Bot, Check, Copy, Eye, Hash, MinusCircle, Plus, UserRound } from '@lucide/vue';
 import { modeNames } from '../cards';
 import { entry } from '../socket';
 import type { GameMode, RoomState } from '../types';
@@ -15,7 +15,8 @@ const props = defineProps<{
 }>();
 const nickname = defineModel<string>('nickname', { required: true });
 const emit = defineEmits<{
-  enter: [data: { mode: GameMode; withBots: boolean } | { roomId: string }];
+  enter: [data: { mode: GameMode; withBots: boolean } | { roomId: string; spectator?: boolean }];
+  sit: [];
   act: [event: string, data?: object];
   leave: [];
   notify: [message: string];
@@ -35,15 +36,18 @@ const fallback = ref('');
 const holdem = computed(() => props.room?.mode === 'holdem');
 const seats = computed(() => Array.from({ length: holdem.value ? 6 : 4 }, (_, i) => props.room?.players.find(p => p.seat === i)));
 const online = computed(() => seats.value.filter(p => p?.connected).length);
+const watching = computed(() => props.seat !== null && props.seat < 0);
+const hosting = computed(() => !watching.value && props.seat === props.room?.hostSeat);
 const ready = computed(() => props.seat !== null && seats.value[props.seat]?.ready);
-const practice = computed(() => entry === 'test' || seats.value.some(p => p?.isBot));
+const practice = computed(() => entry === 'test' || (holdem.value
+  ? seats.value.filter(p => p?.connected && !p.isBot).length < 2 : seats.value.some(p => p?.isBot)));
 
 watch(() => props.room?.roomId, () => {
   code.value = '';
   fallback.value = '';
 });
 
-function submit(join: boolean) {
+function submit(join: boolean, spectator = false) {
   if (props.busy) return;
   if (!nickname.value.trim()) {
     nameInput.value?.focus();
@@ -53,7 +57,7 @@ function submit(join: boolean) {
     codeInput.value?.focus();
     return emit('notify', '请输入 4 位房号');
   }
-  emit('enter', join ? { roomId: code.value } : { mode: mode.value, withBots: mode.value !== 'holdem' && withBots.value });
+  emit('enter', join ? { roomId: code.value, spectator } : { mode: mode.value, withBots: mode.value !== 'holdem' && withBots.value });
 }
 
 async function copyLink() {
@@ -123,6 +127,7 @@ async function copyLink() {
             />
           </div>
           <button class="secondary" :disabled="busy">加入<ArrowRight :size="18" /></button>
+          <button type="button" class="watch-button" :disabled="busy" @click="submit(true, true)"><Eye :size="17" />观战</button>
         </form>
       </section>
 
@@ -144,7 +149,12 @@ async function copyLink() {
               <i class="portrait" :class="'cat-' + i" />
               <strong class="truncate">{{ player.nickname }}</strong>
               <small v-if="i === seat" class="me">我</small>
-              <span v-if="holdem" :class="{ ready: player.connected }">
+              <template v-if="holdem && player.isBot">
+                <span class="bot-label"><Bot :size="16" />机器人</span>
+                <button v-if="hosting" class="remove-bot" :aria-label="'移除机器人' + player.nickname"
+                  :disabled="busy" @click="emit('act', 'holdem:remove-bot', { seat: i })"><MinusCircle :size="18" /></button>
+              </template>
+              <span v-else-if="holdem" :class="{ ready: player.connected }">
                 {{ !player.connected ? '离线' : i === room.hostSeat ? '房主' : '已入座' }}
               </span>
               <span v-else :class="{ ready: player.connected && player.ready }">
@@ -154,15 +164,23 @@ async function copyLink() {
             <template v-else>
               <i class="unoccupied"><UserRound :size="18" /></i>
               <span>等待入座</span>
-              <button v-if="!holdem" :disabled="busy" @click="emit('act', 'room:add-bot')"><Bot :size="17" />添加机器人</button>
+              <button v-if="!watching && (!holdem || hosting)" :disabled="busy" @click="emit('act', holdem ? 'holdem:add-bot' : 'room:add-bot')">
+                <Bot :size="17" />添加机器人
+              </button>
             </template>
           </li>
         </ul>
-        <template v-if="holdem">
+        <template v-if="watching">
+          <button class="primary" data-chat-stop :disabled="busy || room.players.length >= seats.length" @click="emit('sit')">
+            {{ room.players.length >= seats.length ? '观战中 · 暂无空位' : '入座参加下一局' }}
+          </button>
+          <p>观战中 · 可聊天，不占座位</p>
+        </template>
+        <template v-else-if="holdem">
           <button class="primary" data-chat-stop :disabled="busy || seat !== room.hostSeat || online < 2" @click="emit('act', 'holdem:start')">
             {{ seat === room.hostSeat ? '开始比赛' : '等待房主开赛' }} · {{ online }} 人在线
           </button>
-          <p>2–6 人 · 每人 1500 筹码 · 开赛时在线即参赛{{ practice ? ' · 不计分' : '' }}</p>
+          <p>2–6 人 · 每人 1500 筹码 · {{ practice ? '本局不计入总分' : '仅按真人名次计分' }}</p>
         </template>
         <template v-else>
           <button class="primary" data-chat-stop :class="{ prepared: ready }" :disabled="busy" @click="emit('act', 'room:ready', { ready: !ready })">
@@ -177,3 +195,22 @@ async function copyLink() {
     </div>
   </main>
 </template>
+
+<style scoped>
+.join { grid-template-columns: minmax(0, 1fr) 23% 22%; gap: 8px; }
+.watch-button { gap: 4px; border-radius: 12px; color: #145e4d; border: 1px solid #a4bda7; font-weight: 650; }
+.guests .bot-label { margin-left: auto; color: #884811; display: inline-flex; gap: 3px; align-items: center; flex: none; }
+.guests li .remove-bot { min-width: 32px; margin-left: 0; color: var(--red); }
+@media (max-width: 390px), (max-height: 635px) and (orientation: landscape) {
+  .join .input-wrap { padding-inline: 8px; gap: 3px; }
+  .join { gap: 5px; }
+  .join svg { display: none; }
+  .join input { font-size: 14px; }
+  .tournament .guests li { gap: 5px; }
+  .tournament .guests button { font-size: 12px; gap: 3px; }
+}
+@media (max-height: 635px) and (orientation: landscape) {
+  .tournament .guests :is(.unoccupied + span, .bot-label svg) { display: none; }
+  .tournament .guests .remove-bot { min-width: 24px; }
+}
+</style>

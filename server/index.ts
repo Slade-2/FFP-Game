@@ -22,6 +22,7 @@ interface RoomJoinPayload {
   roomId?: string;
   nickname?: string;
   playerToken?: string;
+  spectator?: boolean;
 }
 
 interface GamePlayPayload {
@@ -81,8 +82,25 @@ export function createAppServer(options: AppServerOptions = {}) {
     response.json({ ok: true });
   });
 
-  app.get('/api/leaderboard', (_request, response) => {
-    response.json({ ok: true, players: database.leaderboard() });
+  app.get('/api/leaderboard', (request, response) => {
+    const players = database.leaderboard();
+    response.json({
+      ok: true,
+      players: request.query.profiles === '1' ? players : players.map(({ nickname, score }) => ({ nickname, score })),
+    });
+  });
+
+  app.get('/api/stats/:id', (request, response) => {
+    const stats = database.publicStats(request.params.id);
+    response.setHeader('Cache-Control', 'no-store');
+    response.status(stats ? 200 : 404).json({ ok: Boolean(stats), stats });
+  });
+
+  app.get('/api/stats', (request, response) => {
+    const header = request.get('authorization');
+    const player = header?.startsWith('Bearer ') && database.authenticate(header.slice(7));
+    response.setHeader('Cache-Control', 'no-store');
+    response.status(player ? 200 : 401).json({ ok: Boolean(player), stats: player && database.stats(player) });
   });
 
   app.get('/api/matches', (request, response) => {
@@ -91,9 +109,10 @@ export function createAppServer(options: AppServerOptions = {}) {
     const token = header?.startsWith('Bearer ')
       ? header.slice(7)
       : typeof request.query.token === 'string' ? request.query.token : '';
+    const player = database.authenticate(token);
     response.json({
-      ok: Boolean(token),
-      matches: token ? database.listMatches(token) : [],
+      ok: Boolean(player),
+      matches: player ? database.listMatches(player.token) : [],
     });
   });
 
@@ -108,6 +127,34 @@ export function createAppServer(options: AppServerOptions = {}) {
 
   io.on('connection', (socket) => {
     const entry: RoomKind = socket.handshake.query.entry === 'test' ? 'test' : 'normal';
+
+    socket.on('identity:check', (payload: { playerToken?: unknown }, ack?: Ack) => {
+      handleAction(ack, () => {
+        if (socket.data.roomId) throw new Error('请先退出当前房间');
+        const player = database.authenticate(payload?.playerToken);
+        if (!player) throw new Error('身份已失效');
+        socket.data.owner = player.token;
+        return { ok: true, nickname: player.nickname };
+      });
+    });
+
+    socket.on('identity:issue', (payload: { playerToken?: unknown }, ack?: Ack) => {
+      handleAction(ack, () => ({ ok: true, ...database.issueTransfer(payload?.playerToken) }));
+    });
+
+    let attempts: number[] = [];
+    socket.on('identity:bind', (payload: { code?: unknown; next?: unknown }, ack?: Ack) => {
+      handleAction(ack, () => {
+        if (socket.data.roomId) throw new Error('请先退出当前房间再接管身份');
+        const now = Date.now();
+        attempts = attempts.filter(at => now - at < 60_000);
+        if (attempts.length >= 10) throw new Error('尝试次数过多，请稍后再试');
+        attempts.push(now);
+        const player = database.bindTransfer(payload?.code, payload?.next);
+        rooms.revokeIdentity(player.token, socket);
+        return { ok: true, nickname: player.nickname };
+      });
+    });
 
     socket.on('room:create', (payload: RoomCreatePayload = {}, ack?: Ack) => {
       handleAction(ack, () => {
@@ -136,14 +183,26 @@ export function createAppServer(options: AppServerOptions = {}) {
             payload.nickname ?? '',
             payload.playerToken,
             entry,
+            payload.spectator === true,
           ),
         };
       });
     });
 
+    socket.on('room:sit', (payload: { playerToken?: string }, ack?: Ack) => {
+      handleAction(ack, () => ({ ok: true, ...rooms.sit(socket, payload?.playerToken) }));
+    });
+
     socket.on('chat:send', (payload: { text?: unknown; roomId?: string }, ack?: Ack) => {
       handleAction(ack, () => {
         rooms.sendChat(socket, payload?.text, payload?.roomId);
+        return { ok: true };
+      });
+    });
+
+    socket.on('interaction:throw', (payload: { roomId: string; kind: unknown; target: number }, ack?: Ack) => {
+      handleAction(ack, () => {
+        rooms.interact(socket, payload?.roomId, payload?.kind, payload?.target);
         return { ok: true };
       });
     });
@@ -158,6 +217,21 @@ export function createAppServer(options: AppServerOptions = {}) {
     socket.on('holdem:start', (_payload: unknown, ack?: Ack) => {
       handleAction(ack, () => {
         rooms.startHoldem(socket);
+        return { ok: true };
+      });
+    });
+
+    socket.on('holdem:add-bot', (_payload: unknown, ack?: Ack) => {
+      handleAction(ack, () => {
+        rooms.changeHoldemBot(socket);
+        return { ok: true };
+      });
+    });
+
+    socket.on('holdem:remove-bot', (payload: { seat: number }, ack?: Ack) => {
+      handleAction(ack, () => {
+        if (!Number.isInteger(payload?.seat)) throw new Error('请选择机器人');
+        rooms.changeHoldemBot(socket, payload.seat);
         return { ok: true };
       });
     });

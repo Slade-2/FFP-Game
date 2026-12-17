@@ -7,6 +7,7 @@ export interface ChatMessage {
   nickname: string;
   text: string;
   time: number;
+  spectator?: boolean;
 }
 
 export class RoomChat {
@@ -29,6 +30,7 @@ export class RoomChat {
 
     const message = {
       id: ++this.sequence, seat: sender.seat, nickname: sender.nickname, text: input.trim(), time,
+      ...(sender.seat < 0 ? { spectator: true } : {}),
     };
     this.messages.push(message);
     if (this.messages.length > CHAT_HISTORY) this.messages.shift();

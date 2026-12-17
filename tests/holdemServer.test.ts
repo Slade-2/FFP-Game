@@ -369,3 +369,289 @@ describe('房间聊天', () => {
     expect(leaks).toEqual([]);
   });
 });
+
+describe('德州房主调整机器人', () => {
+  it('仅房主可增减，最多六席，不可踢真人，房主离开后交给在线真人', async () => {
+    const { seats, roomId } = await room(2);
+    const [host, peer] = seats;
+    expect((await send(peer, 'holdem:add-bot')).ok).toBe(false);
+    for (let bot = 0; bot < 4; bot++) {
+      const update = once<{ players: { isBot: boolean }[] }>(host, 'room:state');
+      expect((await send(host, 'holdem:add-bot')).ok).toBe(true);
+      expect((await update).players.filter(p => p.isBot)).toHaveLength(bot + 1);
+    }
+    expect((await send(host, 'holdem:add-bot')).ok).toBe(false);
+    expect((await send(peer, 'holdem:remove-bot', { seat: 2 })).ok).toBe(false);
+    for (const seat of [0, 1, -1, 6, '2', null, undefined]) {
+      expect((await send(host, 'holdem:remove-bot', { seat })).ok).toBe(false);
+    }
+    expect((await send(host, 'holdem:remove-bot', { seat: 2 })).ok).toBe(true);
+    await send(peer, 'room:leave');
+    const later = await connect();
+    await send(later, 'room:join', { roomId });
+    const transfer = once(later, 'room:state');
+    await send(host, 'room:leave');
+    expect(await transfer).toMatchObject({ hostSeat: 1 });
+    await start([later]);
+    expect((await send(later, 'holdem:remove-bot', { seat: 3 })).ok).toBe(false);
+    expect((await send(later, 'holdem:add-bot')).ok).toBe(false);
+  });
+
+  it.each([1, 2])('%i 名真人与机器人实战，原始名次可见，积分榜和历史只记录正式真人对手', async n => {
+    const { seats, tokens } = await room(n);
+    await send(seats[0], 'holdem:add-bot');
+    const chat: unknown[] = [];
+    seats[0].on('chat:message', message => chat.push(message));
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.spyOn(rules, 'shuffleDeck').mockReturnValueOnce(deck(
+      (n === 2 ? 'Ad Kd Qd Ac Kc Qc' : 'Ad Kd Ac Kc') + ' 4h 2d 3c 7h 5c 9s 6c Td',
+    ));
+    let [current] = await start(seats);
+    let acted = false;
+    for (let i = 0; i < 6 && !current.result; i++) {
+      const update = state(seats[0]);
+      expect(current.players.find(p => p.seat === n)!.cards).toEqual([]);
+      if (current.actor === n) {
+        vi.advanceTimersByTime(2001);
+        acted = true;
+      } else {
+        expect((await send(seats[current.actor!], 'holdem:action', { turnId: current.turnId, action: 'allin' })).ok).toBe(true);
+      }
+      current = await update;
+    }
+    expect(acted).toBe(true);
+    expect(current.result?.showdown).toBe(true);
+    const over = once<TournamentResult>(seats[0], 'holdem:over');
+    vi.advanceTimersByTime(7000);
+    const results = await over;
+    expect(results.find(p => p.seat === n)).toMatchObject({ isBot: true, scoreChange: 0 });
+    expect(results.reduce((sum, p) => sum + p.scoreChange, 0)).toBe(0);
+    expect(server.database.leaderboard()).toHaveLength(n);
+    expect(chat).toEqual([]);
+    for (const row of results.filter(p => !p.isBot)) {
+      const matches = server.database.listMatches(tokens[row.seat]);
+      if (n === 1) expect(matches).toEqual([]);
+      else {
+        expect(matches).toMatchObject([{ playerCount: 2, rank: row.humanRank, scoreChange: row.scoreChange }]);
+        expect(matches[0].players.some(p => p.seat === n)).toBe(false);
+        expect(server.database.authenticate(tokens[row.seat])!.score).toBe(row.scoreChange);
+      }
+    }
+  });
+});
+
+describe('观战与互动隔离', () => {
+  it.each(['dahua', 'dapengyou', 'tribute'])('%s 满座与中途观战均无手牌、暗队友、私有控制或身份凭证', async mode => {
+    const { seats, tokens, roomId } = await room(4, mode);
+    const watch = { roomId, nickname: '观众', spectator: true };
+    const viewer = await connect();
+    const packets: unknown[] = [];
+    viewer.onAny((event, data) => packets.push([event, data]));
+    const update = once<{ players: object[]; spectatorCount: number }>(viewer, 'room:state');
+    const join = await send(viewer, 'room:join', watch);
+    expect(join).toMatchObject({ ok: true, spectator: true });
+    expect(join.seat).toBeLessThan(0);
+    expect(join).not.toHaveProperty('playerToken');
+    expect((await update).players).toHaveLength(4);
+    expect((await update).spectatorCount).toBe(1);
+    expect((await send(viewer, 'room:sit')).ok).toBe(false);
+    expect((await send(viewer, 'room:ready')).ok).toBe(false);
+    expect((await send(viewer, 'room:add-bot')).ok).toBe(false);
+    const deals = seats.map(s => once<{ cards: { r: number; s: number }[] }>(s, 'game:deal'));
+    const first = once(viewer, 'game:turn');
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.99999);
+    await Promise.all(seats.map(s => send(s, 'room:ready')));
+    random.mockRestore();
+    const hands = await Promise.all(deals);
+    const caller = hands.findIndex(h => h.cards.some(c => !c.r && !c.s));
+    if (mode !== 'dahua') {
+      expect((await send(viewer, 'game:call', { r: 0, s: 1 })).ok).toBe(false);
+      expect((await send(seats[caller], 'game:call', { r: 0, s: 1 })).ok).toBe(true);
+    }
+    expect(await first).toMatchObject({ seat: caller });
+    const play = { cards: [{ r: 0, s: 0 }] };
+    expect((await send(viewer, 'game:play', play)).ok).toBe(false);
+    expect((await send(viewer, 'game:pass')).ok).toBe(false);
+    expect((await send(viewer, 'game:rematch')).ok).toBe(false);
+    const played = once(viewer, 'game:play');
+    expect((await send(seats[caller], 'game:play', play)).ok).toBe(true);
+    expect(await played).toMatchObject(play);
+    const late = await connect();
+    late.onAny((event, data) => packets.push([event, data]));
+    const turn = once(late, 'game:turn');
+    expect((await send(late, 'room:join', watch)).ok).toBe(true);
+    expect(await turn).toMatchObject({ table: play, seat: (caller + 1) % 4 });
+    const text = JSON.stringify(packets);
+    expect(text).not.toMatch(/game:(hand|deal|team-reveal|deadline|turn-control|call-request)|teammateSeat|yourSeat/);
+    for (const { cards } of hands) {
+      for (const c of cards) {
+        if (c.r || c.s > 1 || (mode === 'dahua' && c.s)) expect(text).not.toContain(JSON.stringify(c));
+      }
+    }
+    for (const token of tokens) expect(text).not.toContain(token);
+    expect(server.database.leaderboard()).toHaveLength(4);
+    expect((await send(viewer, 'room:sit')).ok).toBe(false);
+    expect((await send(viewer, 'room:leave')).ok).toBe(true);
+    expect((await send(viewer, 'chat:send', { roomId, text: '消息' })).ok).toBe(false);
+  });
+
+  it('德州观战者看实时筹码与公共牌，仅摊牌后能看未弃牌的底牌，赛后可以转为参赛者', async () => {
+    const { seats, tokens, roomId } = await room(3);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.spyOn(rules, 'shuffleDeck').mockReturnValueOnce(deck('Ad Kd Qd Ac Kc Qc 4h 2d 3c 7h 5c 9s 6c Td'));
+    let [current] = await start(seats);
+    const viewer = await connect();
+    const packets: unknown[] = [];
+    viewer.onAny((event, data) => packets.push([event, data]));
+    const opening = state(viewer);
+    expect((await send(viewer, 'room:join', { roomId, spectator: true, nickname: '小鱼' })).ok).toBe(true);
+    const snapshot = await opening;
+    expect(snapshot).toMatchObject({ actor: current.actor, turnId: '', options: null, deadline: current.deadline });
+    expect(snapshot.players.map(p => p.cards)).toEqual([[], [], []]);
+    expect(snapshot.players.map(p => p.bet)).toEqual(current.players.map(p => p.bet));
+    for (const event of ['holdem:action', 'holdem:add-bot', 'holdem:start', 'room:sit']) {
+      expect((await send(viewer, event, { action: 'fold', turnId: current.turnId })).ok).toBe(false);
+    }
+    const chat = once(seats[0], 'chat:message');
+    await send(viewer, 'chat:send', { roomId, text: '加油', seat: 0, nickname: '冒名' });
+    expect(await chat).toMatchObject({ seat: -1, nickname: '小鱼', spectator: true, text: '加油' });
+    for (const token of tokens) expect(JSON.stringify(packets)).not.toContain(token);
+    for (let i = 0; i < 3; i++) {
+      const update = state(seats[0]);
+      const broadcast = state(viewer);
+      const data = { turnId: current.turnId, action: 'allin' };
+      expect((await send(seats[current.actor!], 'holdem:action', data)).ok).toBe(true);
+      current = await update;
+      const publicState = await broadcast;
+      expect(publicState.players.map(p => p.cards.length)).toEqual(i < 2 ? [0, 0, 0] : [2, 2, 2]);
+      expect(publicState.board).toEqual(current.board);
+      expect(publicState.options).toBeNull();
+    }
+    const result = once<TournamentResult>(viewer, 'holdem:over');
+    vi.advanceTimersByTime(7000);
+    expect(await result).toHaveLength(3);
+    expect(server.database.leaderboard()).toHaveLength(3);
+    expect(await send(viewer, 'room:sit')).toMatchObject({ ok: true, seat: 3 });
+    const again = await start([...seats, viewer]);
+    expect(again[3].players.map(p => p.cards.length)).toEqual([0, 0, 0, 2]);
+  });
+
+  it('弃牌底牌在摊牌后仍隐藏，跟注、翻牌和重进过程不泄密', async () => {
+    const { seats, roomId } = await room(3);
+    let [current] = await start(seats);
+    const folded = current.actor!;
+    const viewer = await connect();
+    const watch = { roomId, spectator: true };
+    await send(viewer, 'room:join', watch);
+    for (const action of ['fold', 'call', 'check', 'allin', 'call']) {
+      const update = state(seats[0]);
+      const broadcast = state(viewer);
+      expect((await send(seats[current.actor!], 'holdem:action', { action, turnId: current.turnId })).ok).toBe(true);
+      current = await update;
+      const publicState = await broadcast;
+      expect(publicState.board).toEqual(current.board);
+      expect(publicState.players[folded].cards).toEqual([]);
+      if (!publicState.result) expect(publicState.players.every(p => !p.cards.length)).toBe(true);
+      if (action === 'check') {
+        expect(publicState.board).toHaveLength(3);
+        await send(viewer, 'room:leave');
+        const replay = state(viewer);
+        await send(viewer, 'room:join', watch);
+        expect(await replay).toMatchObject({ turnId: '', options: null, board: current.board });
+        expect((await replay).players.every(p => !p.cards.length)).toBe(true);
+      }
+    }
+  });
+
+  it('全桌互动上限、切换连接与冷却恢复均不改变德州行动编号和截止时间', async () => {
+    const { seats, tokens, roomId } = await room(2);
+    const spectators = await Promise.all(Array.from({ length: 6 }, () => connect()));
+    const watch = { roomId, nickname: '围观', spectator: true };
+    for (const spectator of spectators) await send(spectator, 'room:join', watch);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const [before] = await start(seats);
+    const data = { roomId, target: 1, kind: 'tomato' };
+    expect((await send(seats[0], 'interaction:throw', data)).ok).toBe(true);
+    const replacement = await connect();
+    const replay = state(replacement);
+    await send(replacement, 'room:join', { roomId, playerToken: tokens[0] });
+    expect((await replay).turnId).toBe(before.turnId);
+    expect((await send(replacement, 'interaction:throw', data)).error).toContain('秒再互动');
+    for (const watcher of spectators.slice(0, 5)) {
+      expect((await send(watcher, 'interaction:throw', data)).ok).toBe(true);
+    }
+    expect((await send(spectators[5], 'interaction:throw', data)).error).toContain('互动太多');
+    vi.advanceTimersByTime(4000);
+    expect((await send(spectators[5], 'interaction:throw', data)).ok).toBe(true);
+    expect((await send(replacement, 'interaction:throw', data)).ok).toBe(true);
+    const after = state(replacement);
+    await send(replacement, 'room:join', { roomId, playerToken: tokens[0] });
+    expect(await after).toMatchObject({ turnId: before.turnId, deadline: before.deadline, actor: before.actor });
+  });
+
+  it('有身份的观众断线后不留座位，迁移后只有新设备能以原身份入座', async () => {
+    const { seats, roomId } = await room(1);
+    const viewer = await connect();
+    const { playerToken } = await send(viewer, 'room:create', { nickname: '来看牌' });
+    await send(viewer, 'room:leave');
+    const watch = { roomId, nickname: '来看牌', spectator: true, playerToken };
+    const joined = once(seats[0], 'room:state');
+    expect((await send(viewer, 'room:join', watch)).ok).toBe(true);
+    expect(await joined).toMatchObject({ spectatorCount: 1 });
+    const left = once(seats[0], 'room:state');
+    viewer.disconnect();
+    expect(await left).toMatchObject({ spectatorCount: 0 });
+    const old = await connect();
+    const next = await connect();
+    expect((await send(old, 'room:join', watch)).ok).toBe(true);
+    const { code } = await send(old, 'identity:issue', { playerToken });
+    const credential = 't_' + 'a'.repeat(64);
+    const revoked = once(old, 'identity:revoked');
+    expect((await send(next, 'identity:bind', { code, next: credential })).ok).toBe(true);
+    await revoked;
+    expect((await send(old, 'room:sit', { playerToken })).ok).toBe(false);
+    expect((await send(old, 'room:join', watch)).ok).toBe(false);
+    expect((await send(next, 'room:join', { ...watch, playerToken: credential })).ok).toBe(true);
+    expect((await send(next, 'room:sit', { playerToken })).ok).toBe(false);
+    expect(await send(next, 'room:sit', { playerToken: credential })).toMatchObject({ ok: true, seat: 1, playerToken: credential });
+    expect(server.database.leaderboard()).toHaveLength(2);
+  });
+
+  it.each(['dahua', 'dapengyou', 'tribute', 'holdem'])('%s 互动只发同桌，允许观战者、机器人目标，校验限速和身份', async mode => {
+    const { seats, roomId } = await room(2, mode);
+    const [host, peer] = seats;
+    const viewer = await connect();
+    const outsider = await connect();
+    const leaks: unknown[] = [];
+    outsider.on('interaction:show', item => leaks.push(item));
+    await send(viewer, 'room:join', { roomId, spectator: true, nickname: '观众' });
+    const data = { roomId, target: 2, kind: 'water', from: 1, spectator: false, nickname: '冒名' };
+    expect((await send(viewer, 'interaction:throw', data)).ok).toBe(false);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    if (mode === 'holdem') {
+      await send(host, 'holdem:add-bot');
+      await start(seats);
+    } else {
+      await send(host, 'room:add-bot');
+      await send(host, 'room:add-bot');
+      await Promise.all(seats.map(s => send(s, 'room:ready')));
+    }
+    for (const invalid of [{ target: '2' }, { target: -1 }, { target: 5 }, { kind: 'fire' }, { roomId: '' }]) {
+      expect((await send(viewer, 'interaction:throw', { ...data, ...invalid })).ok).toBe(false);
+    }
+    expect((await send(host, 'interaction:throw', { ...data, target: 0 })).ok).toBe(false);
+    expect((await send(outsider, 'interaction:throw', data)).ok).toBe(false);
+    const all = Promise.all([host, peer, viewer].map(s => once(s, 'interaction:show')));
+    expect((await send(viewer, 'interaction:throw', data)).ok).toBe(true);
+    for (const item of await all) {
+      expect(item).toEqual({ kind: 'water', target: 2, targetName: expect.any(String), from: -1, spectator: true, nickname: '观众' });
+    }
+    const reply = once(viewer, 'interaction:show');
+    expect((await send(host, 'interaction:throw', { ...data, kind: 'egg', target: 1 })).ok).toBe(true);
+    expect(await reply).toMatchObject({ from: 0, nickname: '玩家0', target: 1, spectator: false, kind: 'egg' });
+    expect((await send(viewer, 'interaction:throw', data)).ok).toBe(false);
+    vi.advanceTimersByTime(4000);
+    expect((await send(viewer, 'interaction:throw', { ...data, kind: 'tomato' })).ok).toBe(true);
+    expect(leaks).toEqual([]);
+  });
+});

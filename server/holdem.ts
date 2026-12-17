@@ -1,10 +1,22 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { GamePlayer } from './game';
 import { HoldemHand, nextSeat, type HoldemAction } from './holdemHand';
-import { LEVEL_MS, placeEliminations, smallBlind, type Standing } from './holdemRules';
+import { LEVEL_MS, placeEliminations, placeScore, smallBlind, type Standing } from './holdemRules';
 
-export type TournamentResult = (GamePlayer & Standing)[];
+export type TournamentResult = (GamePlayer & Standing & { isBot?: boolean; humanRank?: number })[];
 export type HoldemState = ReturnType<HoldemTournament['snapshot']>;
+
+// 保留牌桌实际名次。仅真人占计分位，同时淘汰的真人仍平分所占名次的积分。
+export function scoreHumans(result: TournamentResult): TournamentResult {
+  const humans = result.filter(p => !p.isBot);
+  if (humans.length === result.length) return result;
+  return result.map(p => {
+    if (p.isBot) return { ...p, scoreChange: 0 };
+    const humanRank = 1 + humans.filter(other => other.rank < p.rank).length;
+    const last = humans.filter(other => other.rank <= p.rank).length;
+    return { ...p, humanRank, scoreChange: placeScore(humanRank, last, humans.length) };
+  });
+}
 
 export class HoldemTournament {
   hand: HoldemHand;
@@ -69,7 +81,7 @@ export class HoldemTournament {
   }
 
   // 白名单构造每个座位的报文，牌堆、其他人的底牌和未公开的牌力都留在服务端。
-  snapshot(viewer: number, serverNow: number) {
+  snapshot(viewer: number | null, serverNow: number) {
     const { hand, level } = this;
     return {
       handNumber: this.handNumber, street: hand.street, board: hand.board, pots: hand.potAmounts,
@@ -77,8 +89,8 @@ export class HoldemTournament {
       level, small: hand.bigBlind / 2, big: hand.bigBlind,
       nextAt: this.startedAt + level * LEVEL_MS,
       nextSmall: smallBlind(Math.max(level + 1, this.levelAt(serverNow))),
-      serverNow, deadline: this.deadline, turnId: this.turnId,
-      actor: hand.actor, options: hand.options(viewer), result: hand.result,
+      serverNow, deadline: this.deadline, turnId: viewer === null ? '' : this.turnId,
+      actor: hand.actor, options: viewer === null ? null : hand.options(viewer), result: hand.result,
       players: this.entrants.map(({ seat }) => {
         const p = hand.players.find(item => item.seat === seat);
         const rank = this.places.find(item => item.seat === seat)?.rank ?? null;

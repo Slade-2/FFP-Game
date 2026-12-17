@@ -11,6 +11,7 @@ import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 import TransferList from './TransferList.vue';
 import RoomChat from './RoomChat.vue';
+import PlayerAvatar from './PlayerAvatar.vue';
 import TableEffects from './TableEffects.vue';
 
 const props = defineProps<{
@@ -132,7 +133,7 @@ function submit() {
   <main class="exchange" :class="{ opening: state.stage === 'give', paired: state.winners.length === 2 }">
     <header class="game-header">
       <button aria-label="离开牌局" @click="emit('panel', 'leave')"><LogOut :size="19" /></button>
-      <span class="room-code">房间 {{ room.roomId }}</span>
+      <span class="room-code">{{ seat < 0 ? '观战' : '房间' }} {{ room.roomId }}</span>
       <nav class="stage-nav" aria-label="换牌进度">
         <template v-for="(item, i) in steps" :key="item.stage">
           <ChevronRight v-if="i" :size="15" />
@@ -143,7 +144,16 @@ function submit() {
       <button aria-label="设置" @click="emit('panel', 'settings')"><Settings :size="19" /></button>
     </header>
 
-    <div class="trade-desk">
+    <section v-if="seat < 0" class="watch-exchange paper">
+      <h2>换牌中</h2>
+      <div v-for="player in room.players" :key="player.seat">
+        <PlayerAvatar :seat="player.seat" :viewer="seat" :name="player.nickname" />
+        <strong class="truncate">{{ player.nickname }}</strong>
+        <span>{{ state.actors.includes(player.seat) ? '正在操作' : state.losers.includes(player.seat) ? '贡牌方' : '收贡方' }}</span>
+      </div>
+      <p data-spectator>观战中 · 换牌内容仅对参赛玩家可见</p>
+    </section>
+    <div v-else class="trade-desk">
       <section class="ledger paper" :data-chat-avoid="mine && state.stage === 'take' ? '' : undefined" :class="{ active: ['give', 'take'].includes(state.stage) }">
         <header>
           <h2>贡牌</h2>
@@ -158,7 +168,7 @@ function submit() {
           <span v-else>{{ state.giveCount === 2 ? '双贡' : '单贡' }} · 从大到小轮流发</span>
         </header>
         <TransferList
-          :transfers="state.gifts" :players="room.players" :seat="seat" :busy="busy"
+          :transfers="state.gifts" :players="room.players" :seat="seat" :busy="busy" interactive
           :choosing="mine && state.stage === 'take'" :selected="state.stage === 'take' ? selected[0] : undefined"
           @choose="select"
         />
@@ -176,7 +186,7 @@ function submit() {
           </span>
         </header>
         <TransferList
-          :transfers="state.returns" :players="room.players" :seat="seat" :busy="busy"
+          :transfers="state.returns" :players="room.players" :seat="seat" :busy="busy" interactive
           :choosing="mine && state.stage === 'pick'" :selected="state.stage === 'pick' ? selected[0] : undefined"
           @choose="select"
         />
@@ -188,7 +198,7 @@ function submit() {
             </template>
           </div>
           <div v-for="s in pending" :key="s" class="pending-player">
-            <i class="portrait" :class="'cat-' + s" />
+            <PlayerAvatar :seat="s" :viewer="seat" :name="name(s) ?? ''" />
             <strong class="truncate">{{ name(s) }}</strong>
             <Hourglass :size="14" />待还 {{ state.returnCount }} 张
           </div>
@@ -208,7 +218,7 @@ function submit() {
           <small v-if="returning">{{ selected.length }}/{{ required }}</small>
         </button>
       </div>
-      <section class="hand-grid" :class="{ short: displayHand.length <= 13 }" aria-label="我的手牌">
+      <section v-if="seat >= 0" class="hand-grid" :class="{ short: displayHand.length <= 13 }" aria-label="我的手牌">
         <button
           v-for="(card, i) in displayHand" :key="cardKey(card)" class="trade-card" data-no-tap-sfx :style="{ '--i': i }"
           :aria-label="cardName(card) + (given.includes(card) ? '，已贡出' : '')" :aria-pressed="selected.includes(cardKey(card))"

@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { History, Settings, Trophy } from '@lucide/vue';
+import { Bot, History, Settings, Trophy } from '@lucide/vue';
 import type { TournamentResult } from '../../../server/holdem';
 import { usePreferences } from '../preferences';
 import type { Panel, RoomState } from '../types';
 import { signed } from '../cards';
 import RoomChat from './RoomChat.vue';
+import ReportButton from './ReportButton.vue';
+import { tournamentReport } from '../report';
 
-const props = defineProps<{ room: RoomState; seat: number; result: TournamentResult; busy: boolean }>();
-defineEmits<{ again: []; leave: []; records: []; panel: [name: Panel] }>();
+const props = defineProps<{ room: RoomState; seat: number; result: TournamentResult; finishedAt: number; busy: boolean }>();
+defineEmits<{ again: []; sit: []; leave: []; records: []; panel: [name: Panel] }>();
 const { animationsActive } = usePreferences();
+const report = computed(() => tournamentReport(props.room, props.result, props.finishedAt));
 const isChampion = computed(() => props.result.some(row => row.seat === props.seat && row.rank === 1));
 const won = computed(() => (props.result.find(row => row.seat === props.seat)?.scoreChange ?? 0) > 0);
+const practice = computed(() => props.room.testing || props.result.filter(p => !p.isBot).length < 2);
 const petals = Array.from({ length: 14 }, (_, i) => ({
   id: i,
   left: `${6 + i * 6.7}%`,
@@ -32,28 +36,32 @@ const petals = Array.from({ length: 14 }, (_, i) => ({
       </div>
       <header>
         <h1><Trophy :size="28" class="cup" />{{ isChampion ? '勇夺冠军' : '锦标赛结算' }}</h1>
+        <ReportButton :report="report" />
         <RoomChat :seat="seat" />
         <button class="icon-btn" aria-label="设置" @click="$emit('panel', 'settings')">
           <Settings :size="18" />
         </button>
       </header>
-      <p>德州扑克 · {{ result.length }} 人 · 房间 {{ room.roomId }}{{ room.testing ? ' · 不计入总分' : '' }}</p>
+      <p>德州扑克 · {{ result.length }} 人 · 房间 {{ room.roomId }}{{ practice ? ' · 不计入总分' : '' }}</p>
       <ol class="standings">
         <li v-for="(p, i) in result" :key="p.seat" :class="{ self: p.seat === seat, middle: i === Math.ceil(result.length / 2) }">
           <b>{{ p.rank }}</b>
           <i class="portrait" :class="'cat-' + p.seat" />
           <strong class="truncate">{{ p.nickname }}{{ p.seat === seat ? '（我）' : '' }}</strong>
-          <small v-if="p.rank === 1">冠军</small>
+          <small v-if="p.isBot"><Bot :size="15" /> 机器人</small>
+          <small v-else-if="p.humanRank">真人第 {{ p.humanRank }}</small>
+          <small v-else-if="p.rank === 1">冠军</small>
           <small v-else-if="result.filter(row => row.rank === p.rank).length > 1">并列</small>
-          <span :class="{ red: p.scoreChange > 0 }">{{ signed(p.scoreChange) }}</span>
+          <span :class="{ red: p.scoreChange > 0 }">{{ p.isBot ? '—' : signed(p.scoreChange) }}</span>
         </li>
       </ol>
       <footer data-chat-stop>
         <button :disabled="busy" @click="$emit('leave')">返回大厅</button>
-        <button class="primary" :disabled="busy" @click="$emit('again')">再来一局</button>
-        <button @click="$emit('records')"><History :size="16" />对局记录</button>
+        <button v-if="seat < 0 && room.players.length < 6" class="primary" :disabled="busy" @click="$emit('sit')">入座参加下一局</button>
+        <button v-else class="primary" :disabled="busy" @click="$emit('again')">{{ seat < 0 ? '继续观战' : '再来一局' }}</button>
+        <button @click="$emit('records')"><History :size="16" />我的战绩</button>
       </footer>
-      <p>再来一局将回到原房间，由房主重新开赛</p>
+      <p>{{ seat < 0 ? '正在观战，可在下局开始前入座' : '再来一局将回到原房间，由房主重新开赛' }}</p>
     </section>
   </main>
 </template>
@@ -133,7 +141,10 @@ p { font-size: 13px; color: var(--muted); margin-top: 10px; }
 footer { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; font-size: 15px; }
 footer button { min-height: 40px; }
 @media (max-width: 460px) {
-  h1 { font-size: 28px; }
+  header { gap: 5px; }
+  h1 { font-size: clamp(21px, 6.6vw, 28px); white-space: nowrap; gap: 4px; }
+  h1 svg { width: 1em; }
+  .icon-btn { width: 32px; }
   footer { grid-template-columns: 1fr 1fr; }
   footer .primary { grid-row: 1; grid-column: 1 / -1; min-height: 44px; }
   p { font-size: 12px; }
@@ -156,6 +167,8 @@ footer button { min-height: 40px; }
 }
 @media (max-height: 350px) and (orientation: landscape) {
   .tournament-results { padding-block: max(3px, var(--top)) max(8px, var(--bottom)); }
+  .paper { padding-block: 7px; }
+  footer button { min-height: 36px; }
   .standings li { min-height: 27px; padding-block: 1px; }
   .standings .portrait { width: 22px; }
 }

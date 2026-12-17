@@ -474,6 +474,25 @@ export class AudioEngine {
   private triggerCue(ctx: AudioContext, cue: SfxCue) {
     const t = ctx.currentTime + 0.004;
     switch (cue) {
+      case 'throw':
+        this.noise(ctx, t, 0.32, { filterType: 'bandpass', freq: 560, endFreq: 3000, q: 1.4, gain: 0.23, attack: 0.12 });
+        break;
+      case 'water':
+        this.noise(ctx, t, 0.48, { filterType: 'bandpass', freq: 4100, endFreq: 760, q: 0.64, gain: 0.5 });
+        [490, 735, 550, 880, 1100].forEach((f, i) => this.tone(ctx, t + i * 0.061, 0.1, f,
+          { type: 'sine', endFreq: f * 1.65, gain: 0.17 - i * 0.022 }));
+        break;
+      case 'tomato':
+        this.tone(ctx, t, 0.23, 220, { type: 'sine', endFreq: 48, gain: 0.62 });
+        this.noise(ctx, t, 0.22, { filterType: 'lowpass', freq: 2600, endFreq: 380, gain: 0.57 });
+        this.tone(ctx, t + 0.07, 0.14, 355, { type: 'triangle', endFreq: 116, gain: 0.2 });
+        break;
+      case 'egg':
+        for (const delay of [0, 0.028, 0.06]) {
+          this.noise(ctx, t + delay, 0.045, { filterType: 'highpass', freq: 2800, gain: 0.55 });
+        }
+        this.tone(ctx, t + 0.05, 0.22, 310, { type: 'triangle', endFreq: 75, gain: 0.35 });
+        break;
       case 'uiTap': this.sfxUiTap(ctx, t); break;
       case 'cardSelect': this.sfxCardSelect(ctx, t); break;
       case 'deal': this.sfxDeal(ctx, t); break;

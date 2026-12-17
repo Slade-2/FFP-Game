@@ -158,7 +158,7 @@ onUnmounted(() => {
     :class="{ still: !moving }" :aria-live="chat.open ? 'off' : 'polite'"
   >
     <div v-for="m in messages" :key="m.id" class="danmaku-message" :class="{ mine: m.seat === seat }">
-      <bdi>{{ m.nickname }}</bdi><span>{{ m.text }}</span>
+      <bdi>{{ m.spectator ? '观战 · ' : '' }}{{ m.nickname }}</bdi><span>{{ m.text }}</span>
     </div>
   </div>
 </template>

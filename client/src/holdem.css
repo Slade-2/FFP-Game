@@ -292,6 +292,7 @@
   align-items: center;
   grid-template-columns: minmax(0, 1fr);
 }
+.watch-status { color: var(--gold); font-size: 14px; text-align: center; overflow-wrap: anywhere; }
 .hand-result {
   border-block: 1px solid #f4da9747;
   padding: 7px 0;

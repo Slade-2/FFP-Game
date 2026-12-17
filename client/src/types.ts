@@ -1,5 +1,6 @@
 import type { RoomMode } from '../../server/game';
 import type { ChatMessage } from '../../server/chat';
+import type { Interaction } from '../../server/room';
 import type { TributePlan, TributeState } from '../../server/tribute';
 
 export type GameMode = RoomMode;
@@ -24,6 +25,7 @@ export interface RoomState {
   kind: 'normal' | 'test';
   testing?: boolean;
   hostSeat: number;
+  spectatorCount?: number;
   phase: 'waiting' | 'tribute' | 'calling' | 'playing' | 'over';
   players: PublicPlayer[];
 }
@@ -48,6 +50,7 @@ export interface ScoreTotal {
 }
 
 export interface GameOver {
+  finishedAt?: number;
   lastPlay: TablePlay;
   nextTribute: TributePlan | null;
   remainingHands: Card[][];
@@ -60,10 +63,7 @@ export interface GameOver {
   yourTotal?: number;
 }
 
-export interface LeaderboardPlayer {
-  nickname: string;
-  score: number;
-}
+export type { LeaderboardPlayer, PlayerStats } from '../../server/db';
 
 export interface RematchState {
   votes: number[];
@@ -125,6 +125,7 @@ export interface GameState {
 export type Panel = 'leaderboard' | 'records' | 'rules' | 'review' | 'leave' | 'settings';
 
 export type LiveGameEventInput =
+  | { kind: 'interaction'; interaction: Interaction }
   | { kind: 'chat'; message: ChatMessage }
   | { kind: 'deal' }
   | { kind: 'play'; play: TablePlay }

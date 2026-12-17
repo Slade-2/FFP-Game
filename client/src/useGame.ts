@@ -1,6 +1,7 @@
 import { onMounted, onUnmounted, provide, ref, shallowReactive, shallowRef, type InjectionKey } from 'vue';
 import { CHAT_HISTORY, type ChatMessage } from '../../server/chat';
 import type { HoldemState, TournamentResult } from '../../server/holdem';
+import type { Interaction, InteractionKind } from '../../server/room';
 import { cardKey, sortCards } from './cards';
 import { entry, socket } from './socket';
 import type { Card, GameMode, GameOver, GameState, LiveGameEvent, LiveGameEventInput, RematchState, RoomState, TablePlay, Team, Turn } from './types';
@@ -10,7 +11,13 @@ interface Session {
   seat: number;
   playerToken: string;
 }
-type Reply = ({ ok: true } & Partial<Session>) | { ok: false; error: string; transient?: boolean };
+type Reply = ({ ok: true } & Partial<Session & { nickname: string; code: string; expiresAt: number }>)
+  | { ok: false; error: string; transient?: boolean };
+
+export const identityKey: InjectionKey<{
+  issue: () => Promise<Reply>;
+  bind: (code: string) => Promise<Reply>;
+}> = Symbol('device-identity');
 
 export const chatKey: InjectionKey<{
   messages: ChatMessage[];
@@ -28,6 +35,7 @@ function emptyGame(): GameState {
 
 export function useGame() {
   const roomKey = entry === 'test' ? 'ffp:testRoomId' : 'ffp:roomId';
+  const watchKey = roomKey + ':spectator';
   const invite = new URLSearchParams(location.search).get('room') ?? '';
   const nickname = ref(localStorage.getItem('ffp:nickname') ?? '');
   const token = ref(localStorage.getItem('ffp:playerToken') ?? '');
@@ -38,10 +46,12 @@ export function useGame() {
   const game = shallowReactive(emptyGame());
   const holdem = shallowRef<HoldemState | null>(null);
   const standings = shallowRef<TournamentResult | null>(null);
+  const holdemFinishedAt = ref(0);
   const chat = shallowReactive({
     messages: [] as ChatMessage[], unread: 0, open: false, send: sendChat,
   });
   provide(chatKey, chat);
+  provide(identityKey, { issue: () => request('identity:issue', { playerToken: token.value }), bind });
   const connected = ref(false);
   const pending = ref(false);
   const toast = ref('');
@@ -91,11 +101,14 @@ export function useGame() {
     return reply.ok;
   }
 
-  function resetRoom() {
-    window.clearTimeout(restoreTimer);
-    resumeId = null;
-    seat.value = null;
-    room.value = null;
+  async function interact(target: number, kind: InteractionKind) {
+    const roomId = room.value?.roomId;
+    if (!roomId) return;
+    const reply = await request('interaction:throw', { roomId, target, kind });
+    if (!reply.ok && room.value?.roomId === roomId) notify(reply.error);
+  }
+
+  function resetTable() {
     holdem.value = null;
     standings.value = null;
     liveHoldem.value = false;
@@ -103,20 +116,115 @@ export function useGame() {
     freshTribute = false;
     freshCall = false;
     publicCallRevealed = false;
+    Object.assign(game, emptyGame());
+  }
+
+  function resetRoom() {
+    window.clearTimeout(restoreTimer);
+    resumeId = null;
+    joining = false;
+    seat.value = null;
+    room.value = null;
+    resetTable();
     Object.assign(chat, { messages: [], unread: 0, open: false });
     pending.value = false;
-    Object.assign(game, emptyGame());
     history.replaceState(null, '', location.pathname);
   }
 
-  async function enter(data: { mode: GameMode; withBots: boolean } | { roomId: string }, restoring = false) {
+  function changeIdentity(credential: string, name: string) {
+    resetRoom();
+    localStorage.removeItem('ffp:roomId');
+    localStorage.removeItem('ffp:testRoomId');
+    localStorage.removeItem('ffp:roomId:spectator');
+    localStorage.removeItem('ffp:testRoomId:spectator');
+    token.value = credential;
+    nickname.value = name;
+    if (credential) {
+      localStorage.setItem('ffp:nickname', name);
+      localStorage.setItem('ffp:playerToken', credential);
+    } else {
+      localStorage.removeItem('ffp:nickname');
+      localStorage.removeItem('ffp:playerToken');
+    }
+  }
+
+  // 同浏览器其他标签页也可能完成迁移。同步身份但不自动抢走其他页面的座位。
+  function syncIdentity(event?: StorageEvent) {
+    if (event?.key && event.key !== 'ffp:playerToken') return;
+    const stored = localStorage.getItem('ffp:playerToken') ?? '';
+    if (stored === token.value) return;
+    resetRoom();
+    token.value = stored;
+    nickname.value = localStorage.getItem('ffp:nickname') ?? '';
+    reconnect();
+  }
+
+  // 先在新设备保留随机凭证。若服务器已提交但应答丢失，重连仍能找回接管的身份。
+  const transferKey = 'ffp:pendingTransfer';
+  async function bind(code: string): Promise<Reply> {
+    if (room.value) return { ok: false, error: '请先返回大厅' };
+    if (!connected.value || pending.value || localStorage.getItem(transferKey)) {
+      return { ok: false, error: '正在确认设备身份，请稍后再试' };
+    }
+    const next = 't_' + Array.from(crypto.getRandomValues(new Uint8Array(32)),
+      b => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(transferKey, next);
+    pending.value = true;
+    const reply = await request('identity:bind', { code, next });
+    pending.value = false;
+    if (!reply.ok && reply.transient) {
+      reconnect();
+      return reply;
+    }
+    if (reply.ok && reply.nickname) changeIdentity(next, reply.nickname);
+    if (localStorage.getItem(transferKey) === next) localStorage.removeItem(transferKey);
+    return reply;
+  }
+
+  function revoked() {
+    connection++;
+    if (token.value === localStorage.getItem('ffp:playerToken')) changeIdentity('', '');
+    else syncIdentity();
+    notify('身份已迁移到其他设备，请重新输入昵称');
+  }
+
+  async function checkIdentity() {
+    const epoch = connection;
+    const next = localStorage.getItem(transferKey);
+    if (next || token.value) {
+      pending.value = true;
+      for (const credential of [next, token.value]) {
+        if (!credential) continue;
+        const reply = await request('identity:check', { playerToken: credential });
+        if (epoch !== connection) return;
+        if (!reply.ok && reply.transient) {
+          restoreTimer = window.setTimeout(checkIdentity, 1500);
+          return;
+        }
+        if (credential === next) {
+          if (reply.ok && reply.nickname) {
+            changeIdentity(credential, reply.nickname);
+            notify('身份已接管');
+          }
+          localStorage.removeItem(transferKey);
+        } else if (!reply.ok) revoked();
+        if (reply.ok) break;
+      }
+      pending.value = false;
+    }
+    restore();
+  }
+
+  async function enter(data: { mode: GameMode; withBots: boolean } | { roomId: string; spectator?: boolean; sit?: boolean }, restoring = false) {
     if (pending.value) return;
     const name = nickname.value.trim();
     if (!name && !restoring) return notify('请先输入昵称');
     const epoch = connection;
     pending.value = true;
     joining = 'roomId' in data;
-    const reply = await request('mode' in data ? 'room:create' : 'room:join', {
+    // 观战没有私有发牌报文来清空旧手。断线期间有可能已重赛或换桌。
+    if (restoring && 'spectator' in data && data.spectator) resetTable();
+    const reply = await request('mode' in data ? 'room:create' : data.sit ? 'room:sit' : 'room:join', {
       ...data, nickname: name, playerToken: token.value || undefined,
     });
     if (connection !== epoch) return;
@@ -136,13 +244,22 @@ export function useGame() {
       notify(reply.error);
       return;
     }
-    if (reply.seat === undefined || !reply.roomId || !reply.playerToken) return;
+    if (reply.seat === undefined || !reply.roomId) return;
     seat.value = reply.seat;
-    token.value = reply.playerToken;
-    resumeId = reply.roomId;
-    localStorage.setItem('ffp:playerToken', reply.playerToken);
     localStorage.setItem('ffp:nickname', name);
+    if (reply.seat < 0) localStorage.setItem(watchKey, reply.roomId);
+    else localStorage.removeItem(watchKey);
+    if (reply.playerToken) {
+      token.value = reply.playerToken;
+      localStorage.setItem('ffp:playerToken', reply.playerToken);
+    }
+    if ('sit' in data) standings.value = null;
+    resumeId = reply.roomId;
     localStorage.setItem(roomKey, reply.roomId);
+  }
+
+  function sit() {
+    if (room.value) void enter({ roomId: room.value.roomId, sit: true });
   }
 
   async function act(event: string, data: object = {}) {
@@ -163,11 +280,13 @@ export function useGame() {
   async function leave() {
     if (socket.connected && !(await act('room:leave'))) return;
     localStorage.removeItem(roomKey);
+    localStorage.removeItem(watchKey);
     resetRoom();
   }
 
   function restore() {
-    if (resumeId && token.value) void enter({ roomId: resumeId }, true);
+    const spectator = localStorage.getItem(watchKey) === resumeId;
+    if (resumeId && (token.value || spectator)) void enter({ roomId: resumeId, spectator }, true);
   }
   function reconnect() {
     socket.disconnect().connect();
@@ -179,11 +298,13 @@ export function useGame() {
   onMounted(() => {
     socket.on('connect', () => {
       connected.value = true;
-      restore();
+      void checkIdentity();
     });
+    socket.on('identity:revoked', revoked);
     socket.on('disconnect', () => {
       connection++;
       window.clearTimeout(restoreTimer);
+      joining = false;
       pending.value = false;
       connected.value = false;
     });
@@ -192,7 +313,10 @@ export function useGame() {
       resetRoom();
       notify('你已在其他页面进入该房间');
     });
-    socket.on('room:state', (state: RoomState) => { room.value = state; });
+    socket.on('room:state', (state: RoomState) => {
+      room.value = state;
+      if (state.phase === 'waiting' && state.mode !== 'holdem') Object.assign(game, emptyGame());
+    });
     socket.on('chat:history', (messages: ChatMessage[]) => {
       const last = chat.messages.at(-1)?.id ?? 0;
       if (!chat.open && seat.value !== null) {
@@ -205,6 +329,7 @@ export function useGame() {
       if (!chat.open && message.seat !== seat.value) chat.unread++;
       pushLive({ kind: 'chat', message });
     });
+    socket.on('interaction:show', (interaction: Interaction) => pushLive({ kind: 'interaction', interaction }));
     socket.on('holdem:state', (state: HoldemState) => {
       // 加入和原连接重连都会在应答前收到快照，不补播断线期间的下注和派奖。
       liveHoldem.value = !joining;
@@ -212,18 +337,20 @@ export function useGame() {
       standings.value = null;
       holdem.value = { ...state, deadline: state.deadline + offset, nextAt: state.nextAt + offset };
     });
-    socket.on('holdem:over', (result: TournamentResult) => {
+    socket.on('holdem:over', (result: TournamentResult, finishedAt: number) => {
       const live = !joining && holdem.value !== null;
       holdem.value = null;
       liveHoldem.value = false;
       standings.value = result;
-      if (live && seat.value !== null) {
+      holdemFinishedAt.value = finishedAt;
+      if (live && seat.value !== null && seat.value >= 0) {
         const me = result.find(row => row.seat === seat.value);
         pushLive({ kind: 'holdem-over', isChampion: me?.rank === 1, won: (me?.scoreChange ?? 0) > 0 });
       }
     });
     // 服务端在 join 的应答前重放发牌和回合。先接收快照，不能依赖此时的本地座位。
     socket.on('game:start', () => {
+      Object.assign(game, emptyGame());
       freshDeal = true;
       freshTribute = true;
       freshCall = true;
@@ -326,6 +453,7 @@ export function useGame() {
     socket.on('game:error', ({ message }) => notify(message || '操作失败'));
     window.addEventListener('online', resume);
     window.addEventListener('focus', resume);
+    window.addEventListener('storage', syncIdentity);
     document.addEventListener('visibilitychange', resume);
     socket.connect();
   });
@@ -339,6 +467,7 @@ export function useGame() {
     window.clearTimeout(restoreTimer);
     window.removeEventListener('online', resume);
     window.removeEventListener('focus', resume);
+    window.removeEventListener('storage', syncIdentity);
     document.removeEventListener('visibilitychange', resume);
     socket.removeAllListeners();
     socket.disconnect();
@@ -346,6 +475,6 @@ export function useGame() {
 
   return {
     room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-    liveHoldem, subscribeLive, enter, act, leave, notify, reconnect,
+    liveHoldem, holdemFinishedAt, subscribeLive, enter, sit, act, interact, leave, notify, reconnect,
   };
 }

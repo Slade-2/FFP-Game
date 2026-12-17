@@ -9,6 +9,7 @@ import HoldemResults from './components/HoldemResults.vue';
 import PanelDialog from './components/PanelDialog.vue';
 import Results from './components/Results.vue';
 import ChatDanmaku from './components/ChatDanmaku.vue';
+import InteractionLayer from './components/InteractionLayer.vue';
 import { audioEngine } from './audio';
 import { classifyGameOutcome, getPlayEffect } from './experience';
 import { usePreferences } from './preferences';
@@ -18,9 +19,10 @@ import type { Panel } from './types';
 const { prefs } = usePreferences();
 const {
   room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-  liveHoldem, subscribeLive, enter, act, leave, notify, reconnect,
+  liveHoldem, holdemFinishedAt, subscribeLive, enter, sit, act, interact, leave, notify, reconnect,
 } = useGame();
 const panel = ref<Panel | null>(null);
+const interactions = ref<InstanceType<typeof InteractionLayer>>();
 const playing = computed(() => room.value && (room.value.phase !== 'waiting' || !!standings.value) && seat.value !== null);
 const busy = computed(() => !connected.value || pending.value);
 const finishing = ref(false);
@@ -31,6 +33,10 @@ let outcomeTimer = 0;
 function onShellClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null;
   const button = target?.closest('button');
+  if (button?.hasAttribute('data-avatar')) {
+    void interactions.value?.pick(button);
+    return;
+  }
   if (!button || button.disabled || button.hasAttribute('data-no-tap-sfx')) return;
   audioEngine.unlockFromGesture();
   audioEngine.play('uiTap');
@@ -77,7 +83,7 @@ onMounted(() => {
       case 'game-over': {
         window.clearTimeout(outcomeTimer);
         const mySeat = seat.value;
-        if (mySeat !== null) {
+        if (mySeat !== null && mySeat >= 0) {
           const outcome = classifyGameOutcome(event.result, mySeat);
           const delay = getPlayEffect(event.result.lastPlay?.type).isBig ? 520 : 280;
           outcomeTimer = window.setTimeout(() => {
@@ -111,6 +117,9 @@ watch(() => game.result, (result, _, onCleanup) => {
   }
 });
 watch([playing, standings], () => { panel.value = null; });
+watch(token, value => {
+  if (!value || panel.value === 'records') panel.value = null;
+});
 </script>
 
 <template>
@@ -119,7 +128,8 @@ watch([playing, standings], () => { panel.value = null; });
       <template v-if="room.mode === 'holdem'">
         <HoldemResults
           v-if="standings" :result="standings" :room="room" :seat="seat" :busy="busy"
-          @again="standings = null" @leave="leave" @records="panel = 'records'" @panel="panel = $event"
+          :finished-at="holdemFinishedAt" @again="standings = null" @sit="sit"
+          @leave="leave" @records="panel = 'records'" @panel="panel = $event"
         />
         <HoldemTable
           v-else-if="holdem" :state="holdem" :room="room" :seat="seat" :busy="busy" :live="liveHoldem"
@@ -138,8 +148,8 @@ watch([playing, standings], () => { panel.value = null; });
       />
       <Results
         v-else :room="room" :seat="seat" :result="game.result" :rematch="game.rematch" :call="game.call"
-        :busy="busy" :has-review="game.tribute?.stage === 'done'" @review="panel = 'review'"
-        @vote="act('game:rematch', { vote: $event })" @leave="leave" @records="panel = 'records'"
+        :busy="busy" :has-review="seat >= 0 && game.tribute?.stage === 'done'" @review="panel = 'review'"
+        @vote="act('game:rematch', { vote: $event })" @sit="sit" @leave="leave" @records="panel = 'records'"
         @panel="panel = $event"
       />
     </template>
@@ -150,18 +160,20 @@ watch([playing, standings], () => { panel.value = null; });
         </div>
         <nav aria-label="牌局菜单">
           <button @click="panel = 'leaderboard'"><Trophy />积分榜</button>
-          <button @click="panel = 'records'"><History />对局记录</button>
+          <button @click="panel = 'records'"><History />我的战绩</button>
           <button @click="panel = 'settings'"><Settings />设置</button>
         </nav>
       </header>
       <Lobby
         v-model:nickname="nickname" :invite="invite" :room="room" :seat="seat" :busy="busy"
-        :connected="connected" @enter="enter" @leave="leave" @act="act" @notify="notify"
+        :connected="connected" @enter="enter" @sit="sit" @leave="leave" @act="act" @notify="notify"
       />
     </template>
     <ChatDanmaku v-if="room" :key="room.roomId" :seat="seat" :subscribe-live="subscribeLive" />
+    <InteractionLayer v-if="room && room.phase !== 'waiting' && room.phase !== 'over'" ref="interactions"
+      :key="room.roomId" :room="room" :subscribe-live="subscribeLive" @toss="interact" />
     <PanelDialog
-      v-if="panel" :panel="panel" :token="token" :seat="seat" :tribute="game.tribute" :mode="room?.mode"
+      v-if="panel" :panel="panel" :token="token" :seat="seat" :tribute="seat !== null && seat < 0 ? null : game.tribute" :mode="room?.mode"
       @panel="panel = $event"
       :players="game.result?.totals ?? room?.players ?? []" @close="panel = null" @leave="panel = null; leave()"
     />
