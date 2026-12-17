@@ -1,21 +1,66 @@
 <script setup lang="ts">
-import { computed, onUnmounted, shallowRef, watch } from 'vue';
-import { ArrowLeftRight, BookOpen, ChevronRight, LogOut, RotateCcw, Timer } from '@lucide/vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { ArrowLeftRight, BookOpen, ChevronRight, LogOut, RotateCcw, Settings, Timer } from '@lucide/vue';
+import { audioEngine } from '../audio';
 import { cardKey, cardName, modeNames, playNames, selectRange } from '../cards';
-import type { Card, GameState, Panel, RoomState } from '../types';
+import {
+  classifyGameOutcome, createBannerEffect, createBigPlayEffect, getPlayEffect, type TableEffectEvent,
+} from '../experience';
+import { usePreferences } from '../preferences';
+import type { Card, GameState, LiveGameEvent, Panel, RoomState } from '../types';
 import CardView from './CardView.vue';
 import PlayerSeat from './PlayerSeat.vue';
 import CallPanel from './CallPanel.vue';
 import Countdown from './Countdown.vue';
 import RoomChat from './RoomChat.vue';
+import TableEffects from './TableEffects.vue';
 
-const props = defineProps<{ room: RoomState; game: GameState; seat: number; busy: boolean }>();
+const props = defineProps<{
+  room: RoomState;
+  game: GameState;
+  seat: number;
+  busy: boolean;
+  dealStamp: number;
+  subscribeLive: (listener: (event: LiveGameEvent) => void) => () => void;
+}>();
 const emit = defineEmits<{
   act: [event: string, data?: object];
   panel: [name: Panel];
   notify: [message: string];
   settle: [];
 }>();
+
+const { animationsActive } = usePreferences();
+const activeEffect = shallowRef<TableEffectEvent | null>(null);
+const feltShake = ref(false);
+let effectTimer = 0;
+let shakeTimer = 0;
+
+function clearEffect() {
+  window.clearTimeout(effectTimer);
+  activeEffect.value = null;
+}
+
+function showEffect(fx: TableEffectEvent | null) {
+  window.clearTimeout(effectTimer);
+  if (!fx || !animationsActive.value) {
+    activeEffect.value = null;
+    return;
+  }
+  activeEffect.value = fx;
+  effectTimer = window.setTimeout(() => {
+    if (activeEffect.value?.id === fx.id) activeEffect.value = null;
+  }, fx.durationMs + 40);
+  if (fx.shake) {
+    feltShake.value = false;
+    window.clearTimeout(shakeTimer);
+    requestAnimationFrame(() => {
+      if (!animationsActive.value) return;
+      feltShake.value = true;
+      shakeTimer = window.setTimeout(() => { feltShake.value = false; }, 340);
+    });
+  }
+}
 
 const selected = shallowRef<Card[]>([]);
 const last = computed(() => props.game.result?.lastPlay);
@@ -55,7 +100,12 @@ function toggleCard(event: MouseEvent, index: number) {
     emit('notify', '一次最多出 5 张牌');
     return;
   }
-  selected.value = selectRange(props.game.hand, selected.value, index, index);
+  const next = selectRange(props.game.hand, selected.value, index, index);
+  if (next.length !== selected.value.length) {
+    audioEngine.unlockFromGesture();
+    audioEngine.play('cardSelect');
+  }
+  selected.value = next;
 }
 
 function startDrag(event: PointerEvent, start: number) {
@@ -75,7 +125,12 @@ function preview(end: number) {
   window.clearTimeout(drag.timer);
   suppressClick = true;
   drag.end = end;
-  selected.value = selectRange(props.game.hand, drag.initial, drag.start, end);
+  const next = selectRange(props.game.hand, drag.initial, drag.start, end);
+  if (next.length !== selected.value.length) {
+    audioEngine.unlockFromGesture();
+    audioEngine.play('cardSelect');
+  }
+  selected.value = next;
 }
 
 function moveDrag(event: PointerEvent) {
@@ -99,6 +154,12 @@ function cancelDrag(event?: PointerEvent) {
   drag = null;
 }
 
+watch(animationsActive, active => {
+  if (!active) {
+    clearEffect();
+    feltShake.value = false;
+  }
+});
 watch(locked, value => { if (value) cancelDrag(); });
 watch([() => props.game.hand, () => props.game.canRespond === false, last], ([hand, cannotPlay, over], [before]) => {
   if (cannotPlay || over || hand !== before) {
@@ -106,7 +167,67 @@ watch([() => props.game.hand, () => props.game.canRespond === false, last], ([ha
     selected.value = [];
   }
 });
-onUnmounted(cancelDrag);
+
+let unsubscribeLive: (() => void) | null = null;
+onMounted(() => {
+  if (Date.now() - props.dealStamp < 1200 && !props.game.calling && !props.game.result) {
+    showEffect(createBannerEffect('deal', ''));
+  }
+  unsubscribeLive = props.subscribeLive(event => {
+    switch (event.kind) {
+      case 'deal':
+        showEffect(createBannerEffect('deal', ''));
+        break;
+      case 'play': {
+        const spec = getPlayEffect(event.play.type);
+        if (spec.isBig) {
+          const suit = event.play.type === 'FLUSH' || event.play.type === 'STRAIGHT_FLUSH'
+            ? event.play.cards[0]?.s
+            : undefined;
+          showEffect(createBigPlayEffect(event.play.type, {
+            subtitle: name(event.play.seat),
+            suit,
+          }));
+        } else {
+          clearEffect();
+        }
+        break;
+      }
+      case 'round-reset':
+        clearEffect();
+        break;
+      case 'call-result':
+        showEffect(createBannerEffect('call', '叫牌揭晓', {
+          subtitle: `${name(event.call.callerSeat) ?? ''} 叫了 ${cardName(event.call)}`,
+          card: event.call,
+        }));
+        break;
+      case 'team-reveal':
+        if (!activeEffect.value || activeEffect.value.tier < 5) {
+          showEffect(createBannerEffect('team-reveal', event.team.selfCall ? '独打亮牌' : '队友现身', {
+            subtitle: event.team.selfCall
+              ? `${name(event.team.callerSeat) ?? ''} 1 打 3`
+              : `${name(event.team.callerSeat) ?? ''} · ${name(event.team.teammateSeat) ?? ''}`,
+          }));
+        }
+        break;
+      case 'game-over': {
+        const outcome = classifyGameOutcome(event.result, props.seat);
+        if (outcome === 'win' && !activeEffect.value) {
+          showEffect(createBannerEffect('win', event.result.rankings[0] === props.seat ? '拿下头游' : '本局胜出'));
+        }
+        break;
+      }
+    }
+  });
+});
+
+onUnmounted(() => {
+  cancelDrag();
+  clearEffect();
+  window.clearTimeout(shakeTimer);
+  unsubscribeLive?.();
+});
 </script>
 
 <template>
@@ -124,11 +245,12 @@ onUnmounted(cancelDrag);
         <CardView :card="game.call" />
       </div>
       <RoomChat :key="String(game.calling)" :seat="seat" />
+      <button class="settings-button" aria-label="声音与动画设置" @click="emit('panel', 'settings')"><Settings :size="20" /></button>
       <button class="rules-button" aria-label="玩法说明" @click="emit('panel', 'rules')"><BookOpen :size="20" /></button>
     </header>
     <div class="table-container" :class="{ calling: game.calling }">
       <section class="arena" aria-label="牌桌">
-        <div class="felt" aria-hidden="true"></div>
+        <div class="felt" :class="{ shake: feltShake }" aria-hidden="true"></div>
         <template v-for="{ player, side, count, rank, action } in players" :key="player.seat">
           <PlayerSeat
             :class="side" :player="player" :count="count" :rank="rank" :own-seat="seat"
@@ -138,8 +260,13 @@ onUnmounted(cancelDrag);
             v-if="!last" role="group" class="trick" :class="[side, { latest: game.turn?.table?.seat === player.seat }]"
             :aria-label="player.nickname + '的出牌'"
           >
-            <div v-if="action?.kind === 'play'" :key="cardKey(action.cards[0])" class="played">
-              <CardView v-for="card in action.cards" :key="cardKey(card)" :card="card" />
+            <div
+              v-if="action?.kind === 'play'"
+              :key="action.cards.map(cardKey).join('-')"
+              class="played"
+              :class="'play-' + getPlayEffect(action.type).style"
+            >
+              <CardView v-for="(card, idx) in action.cards" :key="cardKey(card)" :card="card" :style="{ '--i': idx }" />
               <small v-if="action.type">{{ playNames[action.type] }}</small>
             </div>
             <span v-else-if="action" class="passed">不出</span>
@@ -159,6 +286,7 @@ onUnmounted(cancelDrag);
         <div v-else class="crest" aria-hidden="true">
           <img src="/mark.svg" alt="" /><span>{{ room.mode === 'dahua' ? '打花' : '打朋友' }}</span>
         </div>
+        <TableEffects :effect="activeEffect" />
       </section>
       <section v-if="last" class="controls" data-chat-stop>
         <button class="settle" @click="emit('settle')">查看结算<ChevronRight :size="17" /></button>
@@ -170,11 +298,11 @@ onUnmounted(cancelDrag);
           <Countdown v-if="game.deadline && mine" :deadline="game.deadline" />
         </div>
         <div v-if="mine && game.canRespond !== null" class="action-row">
-          <button v-if="canPass" class="pass" :disabled="busy" @click="emit('act', 'game:pass')">
+          <button v-if="canPass" class="pass" data-no-tap-sfx :disabled="busy" @click="emit('act', 'game:pass')">
             {{ game.canRespond ? '不出' : '要不起' }}
           </button>
           <button
-            v-if="game.canRespond" class="primary play" :disabled="busy || !selected.length"
+            v-if="game.canRespond" class="primary play" data-no-tap-sfx :disabled="busy || !selected.length"
             @click="emit('act', 'game:play', { cards: selected })"
           >出牌</button>
         </div>
@@ -189,11 +317,11 @@ onUnmounted(cancelDrag);
     </div>
     <section class="hand-zone" aria-label="我的手牌">
       <div
-        v-if="game.hand.length" class="hand" @contextmenu.prevent
+        v-if="game.hand.length" :key="dealStamp" class="hand" @contextmenu.prevent
         @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="cancelDrag" @lostpointercapture="cancelDrag"
       >
         <button
-          v-for="(card, i) in game.hand" :key="cardKey(card)" class="hand-card"
+          v-for="(card, i) in game.hand" :key="cardKey(card)" class="hand-card" data-no-tap-sfx
           :aria-label="cardName(card)" :aria-pressed="selected.includes(card)" :style="{ '--i': i }"
           :data-card-key="card.r + ':' + card.s"
           :disabled="locked" @pointerdown="startDrag($event, i)" @click="toggleCard($event, i)"

@@ -1,18 +1,79 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
-import { BookOpen, Coins, LogOut, Timer, Trophy, WifiOff } from '@lucide/vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { BookOpen, Coins, LogOut, Settings, Timer, Trophy, WifiOff } from '@lucide/vue';
 import type { HoldemState } from '../../../server/holdem';
+import { audioEngine } from '../audio';
+import {
+  createBannerEffect, createBigPlayEffect, diffHoldemState, getPlayEffect, type TableEffectEvent,
+} from '../experience';
+import { usePreferences } from '../preferences';
 import type { Panel, RoomState } from '../types';
 import { cardKey } from '../cards';
 import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 import HoldemControls from './HoldemControls.vue';
 import RoomChat from './RoomChat.vue';
+import TableEffects from './TableEffects.vue';
 
-const props = defineProps<{ state: HoldemState; room: RoomState; seat: number; busy: boolean }>();
+const props = defineProps<{ state: HoldemState; room: RoomState; seat: number; busy: boolean; fresh: boolean }>();
 const emit = defineEmits<{
   act: [event: string, data: object]; panel: [name: Panel]; notify: [message: string];
 }>();
+
+const { animationsActive } = usePreferences();
+const activeEffect = shallowRef<TableEffectEvent | null>(null);
+const feltShake = ref(false);
+const potBump = ref(false);
+const flippedBoard = ref<Record<number, number>>({});
+const seatPulse = ref<Record<number, 'bet' | 'allin' | 'out'>>({});
+const dealKey = ref(0);
+let effectTimer = 0;
+let shakeTimer = 0;
+let potTimer = 0;
+let flipTimer = 0;
+let pulseTimer = 0;
+let outcomeTimer = 0;
+
+function showEffect(fx: TableEffectEvent | null) {
+  window.clearTimeout(effectTimer);
+  if (!fx || !animationsActive.value) {
+    activeEffect.value = null;
+    return;
+  }
+  activeEffect.value = fx;
+  effectTimer = window.setTimeout(() => {
+    if (activeEffect.value?.id === fx.id) activeEffect.value = null;
+  }, fx.durationMs + 40);
+  if (fx.shake) {
+    feltShake.value = false;
+    window.clearTimeout(shakeTimer);
+    requestAnimationFrame(() => {
+      if (!animationsActive.value) return;
+      feltShake.value = true;
+      shakeTimer = window.setTimeout(() => { feltShake.value = false; }, 340);
+    });
+  }
+}
+
+function triggerPotBump() {
+  if (!animationsActive.value) return;
+  potBump.value = false;
+  window.clearTimeout(potTimer);
+  requestAnimationFrame(() => {
+    potBump.value = true;
+    potTimer = window.setTimeout(() => { potBump.value = false; }, 320);
+  });
+}
+
+function pulseSeats(entries: Array<[number, 'bet' | 'allin' | 'out']>, ms = 680) {
+  if (!animationsActive.value || !entries.length) return;
+  window.clearTimeout(pulseTimer);
+  const next: Record<number, 'bet' | 'allin' | 'out'> = {};
+  for (const [seatId, kind] of entries) next[seatId] = kind;
+  seatPulse.value = next;
+  pulseTimer = window.setTimeout(() => { seatPulse.value = {}; }, ms);
+}
+
 const streets = { preflop: '翻牌前', flop: '翻牌', turn: '转牌', river: '河牌' };
 const actions = { check: '过牌', call: '跟注', raise: '加注', allin: '全下', fold: '弃牌' };
 const pot = computed(() => props.state.pots.reduce((total, amount) => total + amount, 0));
@@ -44,13 +105,135 @@ const seats = computed(() => {
   });
 });
 
+function handleHoldemDiff(prev: HoldemState | null, next: HoldemState, enteredFresh: boolean) {
+  const events = diffHoldemState(prev, next, props.seat, enteredFresh);
+  if (!events.length) return;
+
+  let playedShowdownSfx = false;
+  let shownMajorBanner = false;
+  const pulses: Array<[number, 'bet' | 'allin' | 'out']> = [];
+
+  for (const evt of events) {
+    switch (evt.type) {
+      case 'deal':
+        dealKey.value++;
+        flippedBoard.value = {};
+        audioEngine.play('deal');
+        showEffect(createBannerEffect('deal', ''));
+        break;
+      case 'board-flip': {
+        audioEngine.playBoardFlips(evt.newIndices.length);
+        if (animationsActive.value) {
+          window.clearTimeout(flipTimer);
+          const map: Record<number, number> = {};
+          evt.newIndices.forEach((boardIdx, order) => { map[boardIdx] = order; });
+          flippedBoard.value = map;
+          flipTimer = window.setTimeout(() => { flippedBoard.value = {}; }, 720);
+        }
+        break;
+      }
+      case 'action':
+        if (evt.action === 'allin') {
+          audioEngine.play('allIn');
+          pulses.push([evt.seat, 'allin']);
+          triggerPotBump();
+          showEffect(createBannerEffect('all-in', '全下', {
+            subtitle: `${name(evt.seat) ?? ''} · ALL IN`,
+          }));
+          shownMajorBanner = true;
+        } else if (evt.action === 'call' || evt.action === 'raise') {
+          audioEngine.play('bet');
+          pulses.push([evt.seat, 'bet']);
+          triggerPotBump();
+        } else if (evt.action === 'check') {
+          audioEngine.play('pass');
+          pulses.push([evt.seat, 'bet']);
+        } else if (evt.action === 'fold') {
+          audioEngine.play('fold');
+        }
+        break;
+      case 'showdown': {
+        const spec = getPlayEffect(evt.hand);
+        if (spec.isBig) {
+          const winnerLabel = evt.winnerSeats.map(s => name(s)).filter(Boolean).join(' / ');
+          audioEngine.playForType(evt.hand);
+          playedShowdownSfx = true;
+          showEffect(createBigPlayEffect(evt.hand, { subtitle: winnerLabel || undefined }));
+          shownMajorBanner = true;
+        }
+        break;
+      }
+      case 'hand-result': {
+        window.clearTimeout(outcomeTimer);
+        const delay = playedShowdownSfx ? 420 : 120;
+        if (evt.wonByMe) {
+          outcomeTimer = window.setTimeout(() => audioEngine.play('win'), delay);
+          if (!shownMajorBanner) {
+            showEffect(createBannerEffect('win', '收下底池'));
+            shownMajorBanner = true;
+          }
+        } else if (evt.lostByMe && !playedShowdownSfx) {
+          outcomeTimer = window.setTimeout(() => audioEngine.play('lose'), delay);
+        }
+        break;
+      }
+      case 'eliminate':
+        for (const s of evt.seats) pulses.push([s, 'out']);
+        audioEngine.play('eliminate');
+        if (!shownMajorBanner) {
+          const who = evt.seats.map(s => name(s)).filter(Boolean).join('、');
+          showEffect(createBannerEffect('eliminate', evt.includesMe ? '遗憾淘汰' : '玩家淘汰', {
+            subtitle: evt.includesMe && evt.myRank ? `第 ${evt.myRank} 名` : who,
+          }));
+          shownMajorBanner = true;
+        }
+        break;
+      case 'champion':
+        audioEngine.play('champion');
+        showEffect(createBannerEffect('champion', '冠军诞生', {
+          subtitle: `${name(evt.winnerSeat) ?? ''} 夺得冠军`,
+        }));
+        shownMajorBanner = true;
+        break;
+      case 'my-turn':
+        audioEngine.play('myTurn');
+        break;
+    }
+  }
+
+  if (pulses.length) pulseSeats(pulses);
+}
+
 const now = ref(Date.now());
 const timer = window.setInterval(() => { now.value = Date.now(); }, 500);
-onUnmounted(() => window.clearInterval(timer));
+onMounted(() => {
+  handleHoldemDiff(null, props.state, props.fresh);
+});
+onUnmounted(() => {
+  window.clearInterval(timer);
+  window.clearTimeout(effectTimer);
+  window.clearTimeout(shakeTimer);
+  window.clearTimeout(potTimer);
+  window.clearTimeout(flipTimer);
+  window.clearTimeout(pulseTimer);
+  window.clearTimeout(outcomeTimer);
+});
 const blindClock = computed(() => {
   const seconds = Math.ceil((props.state.nextAt - now.value) / 1000);
   if (seconds <= 0) return '下手升盲';
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+});
+watch(animationsActive, active => {
+  if (!active) {
+    showEffect(null);
+    feltShake.value = false;
+    potBump.value = false;
+    flippedBoard.value = {};
+    seatPulse.value = {};
+  }
+});
+watch(() => props.state, (next, prev) => {
+  handleHoldemDiff(prev, next, false);
 });
 watch(() => mine.value.rank, rank => {
   if (rank && rank > 1) emit('notify', '你已淘汰 · ' + (tied(rank) ? '并列' : '') + '第 ' + rank + ' 名');
@@ -71,16 +254,23 @@ watch(() => mine.value.rank, rank => {
       </div>
       <span class="hand-count">第 {{ state.handNumber }} 手</span>
       <RoomChat :seat="seat" />
+      <button aria-label="声音与动画设置" @click="emit('panel', 'settings')"><Settings :size="19" /></button>
       <button aria-label="玩法说明" @click="emit('panel', 'rules')"><BookOpen :size="19" /></button>
     </header>
 
     <section class="holdem-arena" aria-label="德州牌桌">
-      <div class="felt" aria-hidden="true" />
+      <div class="felt" :class="{ shake: feltShake }" aria-hidden="true" />
       <section class="board" aria-label="公共牌和底池">
-        <div class="pot-total"><Coins :size="18" />底池 <b>{{ pot }}</b><span>{{ state.result?.showdown ? '摊牌' : streets[state.street] }}</span></div>
+        <div class="pot-total" :class="{ bump: potBump }"><Coins :size="18" />底池 <b>{{ pot }}</b><span>{{ state.result?.showdown ? '摊牌' : streets[state.street] }}</span></div>
         <div class="board-cards">
           <template v-for="(_, i) in 5" :key="i">
-            <CardView v-if="state.board[i]" :key="cardKey(state.board[i])" :card="state.board[i]" />
+            <CardView
+              v-if="state.board[i]"
+              :key="cardKey(state.board[i])"
+              :card="state.board[i]"
+              :class="{ 'board-flip': flippedBoard[i] !== undefined, 'river-flip': i === 4 && flippedBoard[i] !== undefined }"
+              :style="flippedBoard[i] !== undefined ? { '--flip-i': flippedBoard[i] } : undefined"
+            />
             <i v-else aria-hidden="true" />
           </template>
         </div>
@@ -92,11 +282,14 @@ watch(() => mine.value.rank, rank => {
       <article
         v-for="p in seats" :key="p.seat" :class="['holdem-seat', 'position-' + p.slot, {
           own: p.own, active: p.active, folded: p.folded, out: p.out, winner: p.win, committed: p.allIn,
+          'pulse-bet': seatPulse[p.seat] === 'bet',
+          'pulse-allin': seatPulse[p.seat] === 'allin',
+          'pulse-out': seatPulse[p.seat] === 'out',
         }]" :aria-label="p.member.nickname + (p.own ? '（我）' : '')" :aria-current="p.active"
         :data-chat-stop="p.own ? '' : undefined"
       >
-        <div v-if="p.cards.length" class="hole-pair" :aria-label="p.own ? '我的底牌' : p.member.nickname + '的底牌'">
-          <CardView v-for="card in p.cards" :key="cardKey(card)" :card="card" :class="{ compact: !p.own }" />
+        <div v-if="p.cards.length" :key="dealKey + '-' + p.cards.length" class="hole-pair" :aria-label="p.own ? '我的底牌' : p.member.nickname + '的底牌'">
+          <CardView v-for="(card, ci) in p.cards" :key="cardKey(card)" :card="card" :class="{ compact: !p.own }" :style="{ '--ci': ci }" />
         </div>
         <i v-else class="portrait" :class="'cat-' + p.seat" />
         <div class="seat-lines">
@@ -113,6 +306,7 @@ watch(() => mine.value.rank, rank => {
           <span class="seat-status">{{ p.status }}</span>
         </div>
       </article>
+      <TableEffects :effect="activeEffect" />
     </section>
 
     <div class="holdem-dock" data-chat-stop>

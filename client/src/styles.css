@@ -416,7 +416,7 @@ body:has(dialog[open]) { overflow: hidden; }
   .matches button { gap: 3px; font-size: 13px; }
 }
 @media (max-width: 490px) {
-  .lobby-header nav { gap: 14px; }
+  .lobby-header nav { gap: 10px; }
   .lobby-header nav button { flex-direction: column; font-size: 11px; gap: 3px; }
   .lobby-header nav svg { width: 18px; height: 18px; }
 }
@@ -432,6 +432,8 @@ body:has(dialog[open]) { overflow: hidden; }
   .room-panel h1 { margin-top: 0; }
 }
 @media (max-width: 369px) {
+  .lobby-header nav { gap: 6px; }
+  .lobby-header nav button { font-size: 10.5px; }
   .desk .paper { padding-inline: 18px; }
   .mode-picker button { gap: 4px; padding-right: 5px; }
   .mode-picker strong { font-size: 15px; }
@@ -539,4 +541,8 @@ body:has(dialog[open]) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+:root.no-animations *, :root.no-animations *::before, :root.no-animations *::after {
+  transition: none !important;
+  animation: none !important;
 }

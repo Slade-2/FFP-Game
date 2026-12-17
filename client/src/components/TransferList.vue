@@ -25,7 +25,8 @@ function name(seat: number) {
   <component
     :is="choosing && to === null ? 'button' : 'div'"
     v-for="({ from, card, to }, i) in transfers" :key="cardKey(card)"
-    class="transfer" :class="{ chosen: selected === cardKey(card) }"
+    class="transfer" :class="{ chosen: selected === cardKey(card), delivered: to !== null }"
+    :data-no-tap-sfx="choosing && to === null ? '' : undefined"
     :style="{ '--i': i }" :disabled="choosing && to === null && busy || undefined"
     :aria-pressed="choosing && to === null ? selected === cardKey(card) : undefined"
     @click="choosing && to === null && $emit('choose', card)"
@@ -70,6 +71,12 @@ function name(seat: number) {
 .person { font-size: clamp(13px, 1.2vw, 16px); font-weight: 600; }
 .portrait { width: clamp(22px, 4dvh, 34px); }
 .flow { color: #af8b4e; }
+.delivered .flow { color: #c77a27; animation: flow-pulse .42s ease-out backwards; }
+@keyframes flow-pulse {
+  0% { transform: translateX(-6px) scale(.85); opacity: .4; }
+  55% { transform: translateX(3px) scale(1.16); opacity: 1; }
+  100% { transform: translateX(0) scale(1); }
+}
 .target { animation: received .3s cubic-bezier(.2,.8,.2,1.1) backwards; }
 .choice { color: #776c53; font-size: 14px; }
 .transfer + .transfer { border-top: 1px solid #cfbb932e; }

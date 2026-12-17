@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { BookOpen, Check, ChevronRight, Hourglass, LockKeyhole, LogOut } from '@lucide/vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { BookOpen, Check, ChevronRight, Hourglass, LockKeyhole, LogOut, Settings } from '@lucide/vue';
 import type { TributeState } from '../../../server/tribute';
+import { audioEngine } from '../audio';
 import { cardKey, cardName, sortCards } from '../cards';
+import { createBannerEffect, diffTributeState, type TableEffectEvent } from '../experience';
+import { usePreferences } from '../preferences';
 import type { Card, Panel, RoomState } from '../types';
 import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 import TransferList from './TransferList.vue';
 import RoomChat from './RoomChat.vue';
+import TableEffects from './TableEffects.vue';
 
 const props = defineProps<{
   room: RoomState;
@@ -16,11 +20,28 @@ const props = defineProps<{
   state: TributeState;
   deadline: number | null;
   busy: boolean;
+  freshStamp: number;
 }>();
 const emit = defineEmits<{
   act: [event: string, data: object];
   panel: [name: Panel];
 }>();
+
+const { animationsActive } = usePreferences();
+const activeEffect = shallowRef<TableEffectEvent | null>(null);
+let effectTimer = 0;
+
+function showEffect(fx: TableEffectEvent | null) {
+  window.clearTimeout(effectTimer);
+  if (!fx || !animationsActive.value) {
+    activeEffect.value = null;
+    return;
+  }
+  activeEffect.value = fx;
+  effectTimer = window.setTimeout(() => {
+    if (activeEffect.value?.id === fx.id) activeEffect.value = null;
+  }, fx.durationMs + 40);
+}
 
 const selected = ref<number[]>([]);
 const steps = computed(() => [
@@ -57,12 +78,44 @@ const pending = computed(() => props.state.winners.filter(seat =>
 ));
 
 watch([() => props.state.stage, mine], () => { selected.value = []; });
+watch(animationsActive, active => {
+  if (!active) showEffect(null);
+});
+watch(() => props.state, (next, prev) => {
+  const events = diffTributeState(prev, next, props.seat, false);
+  for (const evt of events) {
+    if (evt.type === 'give') {
+      audioEngine.play('tributeExchange');
+      showEffect(createBannerEffect('tribute', '贡牌开始', { subtitle: '交出最大手牌' }));
+    } else if (evt.type === 'transfer') {
+      audioEngine.play('tributeExchange');
+    } else if (evt.type === 'done') {
+      audioEngine.play('teamReveal');
+      showEffect(createBannerEffect('tribute', '换牌完成', { subtitle: '即将进入叫牌', durationMs: 820 }));
+    } else if (evt.type === 'my-turn') {
+      audioEngine.play('myTurn');
+    }
+  }
+});
+
+onMounted(() => {
+  if (Date.now() - props.freshStamp < 1200 && props.state.stage === 'give') {
+    showEffect(createBannerEffect('tribute', '贡牌开始', { subtitle: '交出最大手牌' }));
+  }
+});
+
+onUnmounted(() => window.clearTimeout(effectTimer));
 
 function select(card: Card) {
   const key = cardKey(card);
+  const before = selected.value.join(',');
   if (selected.value.includes(key)) selected.value = selected.value.filter(item => item !== key);
   else if (required.value === 1) selected.value = [key];
   else if (selected.value.length < required.value) selected.value.push(key);
+  if (selected.value.join(',') !== before) {
+    audioEngine.unlockFromGesture();
+    audioEngine.play('cardSelect');
+  }
 }
 
 function submit() {
@@ -87,6 +140,7 @@ function submit() {
         </template>
       </nav>
       <RoomChat :key="state.stage + mine" :seat="seat" />
+      <button aria-label="声音与动画设置" @click="emit('panel', 'settings')"><Settings :size="19" /></button>
       <button aria-label="玩法说明" @click="emit('panel', 'rules')"><BookOpen :size="19" /></button>
     </header>
 
@@ -157,7 +211,7 @@ function submit() {
       </div>
       <section class="hand-grid" :class="{ short: displayHand.length <= 13 }" aria-label="我的手牌">
         <button
-          v-for="(card, i) in displayHand" :key="cardKey(card)" class="trade-card" :style="{ '--i': i }"
+          v-for="(card, i) in displayHand" :key="cardKey(card)" class="trade-card" data-no-tap-sfx :style="{ '--i': i }"
           :aria-label="cardName(card) + (given.includes(card) ? '，已贡出' : '')" :aria-pressed="selected.includes(cardKey(card))"
           :class="{ given: given.includes(card), received: received.includes(cardKey(card)), locked: returning && !cardKey(card) }"
           :disabled="busy || !returning || given.includes(card) || !cardKey(card) || (required > 1 && selected.length === required && !selected.includes(cardKey(card)))"
@@ -168,6 +222,7 @@ function submit() {
         </button>
       </section>
     </div>
+    <TableEffects :effect="activeEffect" />
   </main>
 </template>
 

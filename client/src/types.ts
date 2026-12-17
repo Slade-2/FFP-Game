@@ -121,4 +121,19 @@ export interface GameState {
   rematch: RematchState | null;
 }
 
-export type Panel = 'leaderboard' | 'records' | 'rules' | 'review' | 'leave';
+export type Panel = 'leaderboard' | 'records' | 'rules' | 'review' | 'leave' | 'settings';
+
+export type LiveGameEventInput =
+  | { kind: 'deal' }
+  | { kind: 'play'; play: TablePlay }
+  | { kind: 'pass'; seat: number }
+  | { kind: 'round-reset'; seat: number }
+  | { kind: 'call-request' }
+  | { kind: 'call-result'; call: Card & { callerSeat: number } }
+  | { kind: 'team-reveal'; team: Team }
+  | { kind: 'my-turn'; canRespond: boolean }
+  | { kind: 'tribute'; state: NonNullable<GameState['tribute']>; fresh: boolean }
+  | { kind: 'game-over'; result: GameOver }
+  | { kind: 'holdem-over'; isChampion: boolean; won: boolean };
+
+export type LiveGameEvent = LiveGameEventInput & { seq: number };

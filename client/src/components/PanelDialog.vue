@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { ArrowLeft, ChevronRight, History, RefreshCw, Trophy, X } from '@lucide/vue';
 import { modeNames, signed } from '../cards';
 import TransferList from './TransferList.vue';
+import SettingsPanel from './SettingsPanel.vue';
 import type { GameMode, GameState, LeaderboardPlayer, MatchHistory, Panel, ScoreTotal } from '../types';
 
 const props = defineProps<{
@@ -14,7 +15,9 @@ const props = defineProps<{
   tribute: GameState['tribute'];
 }>();
 const emit = defineEmits<{ close: []; leave: [] }>();
-const titles = { rules: '玩法说明', review: '本局换牌记录', records: '对局记录', leaderboard: '积分榜', leave: '离开牌局？' };
+const titles: Record<Panel, string> = {
+  rules: '玩法说明', review: '本局换牌记录', records: '对局记录', leaderboard: '积分榜', leave: '离开牌局？', settings: '设置',
+};
 const dialog = ref<HTMLDialogElement>();
 const leaders = shallowRef<LeaderboardPlayer[]>([]);
 const matches = shallowRef<MatchHistory[]>([]);
@@ -79,7 +82,8 @@ onUnmounted(() => controller?.abort());
           <TransferList :transfers="tribute.returns" :players="players" :seat="seat" />
         </section>
       </component>
-      <div v-if="panel === 'leave'" class="confirm">
+      <SettingsPanel v-if="panel === 'settings'" />
+      <div v-else-if="panel === 'leave'" class="confirm">
         <p v-if="mode === 'holdem'">离开后仍保留座位并照常下盲。超时能过则过，否则弃牌。凭原房号可重新入座，比赛照常计分。</p>
         <p v-else>离开后将由系统托管，本局仍按原规则结算。</p>
         <div><button class="secondary" @click="emit('close')">继续游戏</button>

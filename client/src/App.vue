@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { BookOpen, History, Trophy, WifiOff } from '@lucide/vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { BookOpen, History, Settings, Trophy, WifiOff } from '@lucide/vue';
 import Lobby from './components/Lobby.vue';
 import TributeTable from './components/TributeTable.vue';
 import GameTable from './components/GameTable.vue';
@@ -8,17 +8,98 @@ import HoldemTable from './components/HoldemTable.vue';
 import HoldemResults from './components/HoldemResults.vue';
 import PanelDialog from './components/PanelDialog.vue';
 import Results from './components/Results.vue';
+import { audioEngine } from './audio';
+import { classifyGameOutcome, getPlayEffect } from './experience';
+import { usePreferences } from './preferences';
 import { useGame } from './useGame';
 import type { Panel } from './types';
 
+const { prefs } = usePreferences();
 const {
   room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-  enter, act, leave, notify, reconnect,
+  freshHoldem, subscribeLive, enter, act, leave, notify, reconnect,
 } = useGame();
 const panel = ref<Panel | null>(null);
 const playing = computed(() => room.value && (room.value.phase !== 'waiting' || !!standings.value) && seat.value !== null);
 const busy = computed(() => !connected.value || pending.value);
 const finishing = ref(false);
+const dealStamp = ref(0);
+const tributeFreshStamp = ref(0);
+let outcomeTimer = 0;
+
+function onShellClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null;
+  const button = target?.closest('button');
+  if (!button || button.disabled || button.hasAttribute('data-no-tap-sfx')) return;
+  audioEngine.unlockFromGesture();
+  audioEngine.play('uiTap');
+}
+
+watch(
+  () => [prefs.sfx, prefs.bgm] as const,
+  ([sfx, bgm]) => audioEngine.setPreferences({ sfx, bgm }),
+);
+
+let unsubscribeLive: (() => void) | null = null;
+onMounted(() => {
+  audioEngine.init(prefs);
+  unsubscribeLive = subscribeLive(event => {
+    switch (event.kind) {
+      case 'deal':
+        dealStamp.value = Date.now();
+        audioEngine.play('deal');
+        break;
+      case 'play':
+        audioEngine.playForType(event.play.type);
+        break;
+      case 'pass':
+        audioEngine.play('pass');
+        break;
+      case 'call-request':
+        audioEngine.play('myTurn');
+        break;
+      case 'call-result':
+        audioEngine.play('callCard');
+        break;
+      case 'team-reveal':
+        audioEngine.play('teamReveal');
+        break;
+      case 'my-turn':
+        audioEngine.play('myTurn');
+        break;
+      case 'tribute':
+        if (event.fresh && event.state.stage === 'give') {
+          tributeFreshStamp.value = Date.now();
+          audioEngine.play('tributeExchange');
+        }
+        break;
+      case 'game-over': {
+        window.clearTimeout(outcomeTimer);
+        const mySeat = seat.value;
+        if (mySeat !== null) {
+          const outcome = classifyGameOutcome(event.result, mySeat);
+          const delay = getPlayEffect(event.result.lastPlay?.type).isBig ? 520 : 280;
+          outcomeTimer = window.setTimeout(() => {
+            if (outcome === 'win') audioEngine.play('win');
+            else if (outcome === 'lose') audioEngine.play('lose');
+          }, delay);
+        }
+        break;
+      }
+      case 'holdem-over':
+        if (event.isChampion) audioEngine.play('champion');
+        else audioEngine.play(event.won ? 'win' : 'lose');
+        break;
+    }
+  });
+});
+
+onUnmounted(() => {
+  window.clearTimeout(outcomeTimer);
+  unsubscribeLive?.();
+  audioEngine.dispose();
+});
+
 watch(() => game.result, (result, _, onCleanup) => {
   panel.value = null;
   // 只有现场收官才停留在牌桌，重连已结算的牌局直接显示结果。
@@ -32,30 +113,33 @@ watch([playing, standings], () => { panel.value = null; });
 </script>
 
 <template>
-  <div class="app-shell" :class="{ playing }">
+  <div class="app-shell" :class="{ playing }" @click="onShellClick">
     <template v-if="playing && room && seat !== null">
       <template v-if="room.mode === 'holdem'">
         <HoldemResults
           v-if="standings" :result="standings" :room="room" :seat="seat" :busy="busy"
-          @again="standings = null" @leave="leave" @records="panel = 'records'"
+          @again="standings = null" @leave="leave" @records="panel = 'records'" @panel="panel = $event"
         />
         <HoldemTable
-          v-else-if="holdem" :state="holdem" :room="room" :seat="seat" :busy="busy"
+          v-else-if="holdem" :state="holdem" :room="room" :seat="seat" :busy="busy" :fresh="freshHoldem"
           @act="act" @panel="panel = $event" @notify="notify"
         />
       </template>
       <TributeTable
         v-else-if="room.phase === 'tribute' && game.tribute" :room="room" :seat="seat" :hand="game.hand"
-        :state="game.tribute" :deadline="game.deadline" :busy="busy" @act="act" @panel="panel = $event"
+        :state="game.tribute" :deadline="game.deadline" :busy="busy" :fresh-stamp="tributeFreshStamp"
+        @act="act" @panel="panel = $event"
       />
       <GameTable
         v-else-if="!game.result || finishing" :room="room" :seat="seat" :game="game" :busy="busy"
+        :deal-stamp="dealStamp" :subscribe-live="subscribeLive"
         @act="act" @panel="panel = $event" @notify="notify" @settle="finishing = false"
       />
       <Results
         v-else :room="room" :seat="seat" :result="game.result" :rematch="game.rematch"
         :busy="busy" :has-review="game.tribute?.stage === 'done'" @review="panel = 'review'"
         @vote="act('game:rematch', { vote: $event })" @leave="leave" @records="panel = 'records'"
+        @panel="panel = $event"
       />
     </template>
     <template v-else>
@@ -67,6 +151,7 @@ watch([playing, standings], () => { panel.value = null; });
           <button @click="panel = 'leaderboard'"><Trophy />积分榜</button>
           <button @click="panel = 'records'"><History />对局记录</button>
           <button @click="panel = 'rules'"><BookOpen />玩法说明</button>
+          <button @click="panel = 'settings'"><Settings />设置</button>
         </nav>
       </header>
       <Lobby

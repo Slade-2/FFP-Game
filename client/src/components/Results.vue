@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ArrowLeftRight, CheckCheck, History, Trophy } from '@lucide/vue';
+import { ArrowLeftRight, CheckCheck, History, Settings, Trophy } from '@lucide/vue';
 import { cardKey, modeNames, playNames, signed, sortCards } from '../cards';
-import type { GameOver, RematchState, RoomState } from '../types';
+import { classifyGameOutcome } from '../experience';
+import { usePreferences } from '../preferences';
+import type { GameOver, Panel, RematchState, RoomState } from '../types';
 import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 import RoomChat from './RoomChat.vue';
@@ -15,7 +17,16 @@ const props = defineProps<{
   busy: boolean;
   hasReview: boolean;
 }>();
-defineEmits<{ vote: [value: boolean]; leave: []; records: []; review: [] }>();
+defineEmits<{ vote: [value: boolean]; leave: []; records: []; review: []; panel: [name: Panel] }>();
+const { animationsActive } = usePreferences();
+const outcome = computed(() => classifyGameOutcome(props.result, props.seat));
+const petals = Array.from({ length: 12 }, (_, i) => ({
+  id: i,
+  left: `${8 + i * 7.6}%`,
+  delay: `${(i % 4) * 90}ms`,
+  drift: `${(i % 2 === 0 ? 1 : -1) * (10 + (i % 3) * 8)}px`,
+  kind: i % 3 === 0 ? 'petal' : 'spark',
+}));
 const voted = computed(() => props.rematch?.votes.includes(props.seat));
 const nextRound = computed(() => {
   const plan = props.result.nextTribute;
@@ -41,11 +52,20 @@ const rows = computed(() => props.result.rankings.map(seat => {
 
 <template>
   <main class="results">
-    <section class="paper">
+    <section class="paper" :class="'outcome-' + outcome">
+      <div v-if="outcome === 'win' && animationsActive" class="celebrate-layer" aria-hidden="true">
+        <span
+          v-for="p in petals" :key="p.id" class="cel-piece" :class="'cel-' + p.kind"
+          :style="{ left: p.left, '--delay': p.delay, '--drift': p.drift }"
+        />
+      </div>
       <header>
         <div class="title">
           <h1><Trophy class="cup" />{{ result.rankings[0] === seat ? '拿下头游' : '本局结算' }}</h1>
           <RoomChat :seat="seat" />
+          <button class="icon-btn" aria-label="声音与动画设置" @click="$emit('panel', 'settings')">
+            <Settings :size="18" />
+          </button>
           <button v-if="hasReview" class="review-button" @click="$emit('review')">
             <ArrowLeftRight :size="15" />换牌记录
           </button>
@@ -109,7 +129,56 @@ const rows = computed(() => props.result.rankings.map(seat => {
   width: min(100%, 920px);
   padding: clamp(22px, 4vw, 38px);
   container-type: inline-size;
+  overflow: hidden;
   animation: settle-in .28s cubic-bezier(.2,.8,.3,1) backwards;
+}
+.celebrate-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.cel-piece {
+  position: absolute;
+  top: -10px;
+  width: 9px;
+  height: 9px;
+  opacity: 0;
+  animation: cel-fall .95s cubic-bezier(.2, .6, .35, 1) var(--delay, 0ms) forwards;
+}
+.cel-spark {
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff6c9, #e5a93c 70%, transparent);
+  box-shadow: 0 0 6px #f3c45d;
+}
+.cel-petal {
+  width: 11px;
+  height: 11px;
+  border-radius: 75% 15% 75% 15%;
+  background: linear-gradient(135deg, #e75a3c, #b62a1a);
+}
+@keyframes cel-fall {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(.5); opacity: 0; }
+  18% { opacity: .95; }
+  75% { opacity: .75; }
+  100% { transform: translate3d(var(--drift, 12px), 115px, 0) rotate(140deg) scale(.6); opacity: 0; }
+}
+.outcome-win .cup {
+  color: #cf7215;
+  animation: cup-pop .56s cubic-bezier(.18, .92, .3, 1.2) backwards;
+}
+@keyframes cup-pop {
+  0% { transform: scale(.55) rotate(-14deg); opacity: 0; }
+  65% { transform: scale(1.16) rotate(6deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--ink);
+  flex: none;
 }
 @keyframes settle-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
 h1, .title, .identity, .points, .out, .spread { display: flex; align-items: center; gap: 9px; }
@@ -210,7 +279,7 @@ footer .countdown { color: inherit; }
 }
 @media (max-width: 389px) {
   .title { gap: 5px; }
-  .title .chat-toggle { width: 32px; height: 32px; }
+  .title .chat-toggle, .title .icon-btn { width: 32px; height: 32px; }
   .title .review-button { padding-inline: 7px; font-size: 12px; }
   .title .review-button svg { display: none; }
 }
@@ -238,7 +307,7 @@ footer .countdown { color: inherit; }
 @media (max-height: 355px) and (orientation: landscape) {
   .paper { padding-block: 12px 14px; }
   .review-button { min-height: 30px; }
-  .title .chat-toggle { width: 31px; height: 31px; }
+  .title .chat-toggle, .title .icon-btn { width: 31px; height: 31px; }
   .scores { margin-block: 1px; }
   .next-round { margin-bottom: 3px; }
 }

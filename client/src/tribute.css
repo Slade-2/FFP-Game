@@ -1,6 +1,7 @@
 .exchange {
   --edge: clamp(12px, 2.5vw, 36px);
   --space: clamp(12px, 2.3dvh, 24px);
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;

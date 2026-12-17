@@ -1,20 +1,41 @@
 <script setup lang="ts">
-import { History, Trophy } from '@lucide/vue';
+import { computed } from 'vue';
+import { History, Settings, Trophy } from '@lucide/vue';
 import type { TournamentResult } from '../../../server/holdem';
-import type { RoomState } from '../types';
+import { usePreferences } from '../preferences';
+import type { Panel, RoomState } from '../types';
 import { signed } from '../cards';
 import RoomChat from './RoomChat.vue';
 
-defineProps<{ room: RoomState; seat: number; result: TournamentResult; busy: boolean }>();
-defineEmits<{ again: []; leave: []; records: [] }>();
+const props = defineProps<{ room: RoomState; seat: number; result: TournamentResult; busy: boolean }>();
+defineEmits<{ again: []; leave: []; records: []; panel: [name: Panel] }>();
+const { animationsActive } = usePreferences();
+const isChampion = computed(() => props.result.some(row => row.seat === props.seat && row.rank === 1));
+const won = computed(() => (props.result.find(row => row.seat === props.seat)?.scoreChange ?? 0) > 0);
+const petals = Array.from({ length: 14 }, (_, i) => ({
+  id: i,
+  left: `${6 + i * 6.7}%`,
+  delay: `${(i % 5) * 85}ms`,
+  drift: `${(i % 2 === 0 ? 1 : -1) * (10 + (i % 3) * 8)}px`,
+  kind: i % 3 === 0 ? 'petal' : 'spark',
+}));
 </script>
 
 <template>
   <main class="tournament-results">
-    <section class="paper">
+    <section class="paper" :class="{ champion: isChampion, won }">
+      <div v-if="(isChampion || won) && animationsActive" class="celebrate-layer" aria-hidden="true">
+        <span
+          v-for="p in petals" :key="p.id" class="cel-piece" :class="'cel-' + p.kind"
+          :style="{ left: p.left, '--delay': p.delay, '--drift': p.drift }"
+        />
+      </div>
       <header>
-        <h1><Trophy :size="28" />锦标赛结算</h1>
+        <h1><Trophy :size="28" class="cup" />{{ isChampion ? '勇夺冠军' : '锦标赛结算' }}</h1>
         <RoomChat :seat="seat" />
+        <button class="icon-btn" aria-label="声音与动画设置" @click="$emit('panel', 'settings')">
+          <Settings :size="18" />
+        </button>
       </header>
       <p>德州扑克 · {{ result.length }} 人 · 房间 {{ room.roomId }}{{ room.testing ? ' · 不计入总分' : '' }}</p>
       <ol class="standings">
@@ -44,7 +65,64 @@ defineEmits<{ again: []; leave: []; records: [] }>();
   min-height: 100dvh;
   padding: max(12px, var(--top)) max(12px, var(--right)) max(15px, var(--bottom)) max(12px, var(--left));
 }
-.paper { width: min(100%, 590px); min-width: 0; padding: clamp(20px, 5vw, 38px); text-align: center; }
+.paper {
+  width: min(100%, 590px);
+  min-width: 0;
+  padding: clamp(20px, 5vw, 38px);
+  text-align: center;
+  overflow: hidden;
+  animation: settle-in .3s cubic-bezier(.2, .85, .3, 1) backwards;
+}
+@keyframes settle-in { from { opacity: 0; transform: translateY(12px) scale(.97); } }
+.celebrate-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.cel-piece {
+  position: absolute;
+  top: -10px;
+  width: 9px;
+  height: 9px;
+  opacity: 0;
+  animation: cel-fall .98s cubic-bezier(.2, .6, .35, 1) var(--delay, 0ms) forwards;
+}
+.cel-spark {
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff6c9, #e5a93c 70%, transparent);
+  box-shadow: 0 0 7px #f3c45d;
+}
+.cel-petal {
+  width: 11px;
+  height: 11px;
+  border-radius: 75% 15% 75% 15%;
+  background: linear-gradient(135deg, #e75a3c, #b62a1a);
+}
+@keyframes cel-fall {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(.5); opacity: 0; }
+  18% { opacity: .95; }
+  75% { opacity: .75; }
+  100% { transform: translate3d(var(--drift, 12px), 120px, 0) rotate(145deg) scale(.6); opacity: 0; }
+}
+.champion .cup {
+  color: #cf7215;
+  filter: drop-shadow(0 0 8px #f4c65b88);
+  animation: cup-pop .62s cubic-bezier(.18, .92, .3, 1.2) backwards;
+}
+@keyframes cup-pop {
+  0% { transform: scale(.5) rotate(-18deg); opacity: 0; }
+  62% { transform: scale(1.2) rotate(6deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--ink);
+  flex: none;
+}
 header, h1 { display: flex; align-items: center; gap: 8px; justify-content: center; }
 h1 { font: 36px/1.2 var(--brush); }
 h1 svg { color: #ad641e; }

@@ -89,16 +89,16 @@ watch(() => props.state, (state, before) => {
     </div>
     <div class="raise-submit">
       <button type="button" @click="raising = false">取消</button>
-      <button class="gold" :disabled="busy || !valid">{{ valid ? '确认加到 ' + amount : options.minRaise + ' – ' + options.maxRaise }}</button>
+      <button class="gold" data-no-tap-sfx :disabled="busy || !valid">{{ valid ? '确认加到 ' + amount : options.minRaise + ' – ' + options.maxRaise }}</button>
     </div>
   </form>
   <div v-else class="holdem-actions">
-    <button :disabled="busy" @click="act('fold')">弃牌</button>
-    <button class="gold" :disabled="busy" @click="act(options.call ? 'call' : 'check')">
+    <button data-no-tap-sfx :disabled="busy" @click="act('fold')">弃牌</button>
+    <button class="gold" data-no-tap-sfx :disabled="busy" @click="act(options.call ? 'call' : 'check')">
       {{ options.call ? '跟注 ' + options.call : '过牌' }}
     </button>
     <button :disabled="busy || !options.canRaise" @click="amount = options.minRaise; raising = true">加注</button>
-    <button class="all-in" :disabled="busy || !options.canAllIn" @click="act('allin')">全下</button>
+    <button class="all-in" data-no-tap-sfx :disabled="busy || !options.canAllIn" @click="act('allin')">全下</button>
   </div>
 </template>
 

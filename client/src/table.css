@@ -75,6 +75,14 @@
 .felt::before, .felt::after { content: ''; position: absolute; border-radius: inherit; }
 .felt::before { inset: 9px; border: 1px solid #f9dd9555; }
 .felt::after { inset: 0; background: url("./art/wave.svg"); opacity: .38; }
+.felt.shake { animation: felt-shake .32s cubic-bezier(.36, .07, .19, .97); }
+@keyframes felt-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  18% { transform: translate3d(-3px, 2px, 0); }
+  38% { transform: translate3d(3px, -2px, 0); }
+  58% { transform: translate3d(-2px, -1px, 0); }
+  78% { transform: translate3d(2px, 1px, 0); }
+}
 .announcement {
   --w: min(13cqw, 22cqh);
   display: grid;
@@ -226,6 +234,10 @@
   border: 1px solid #fce6a4;
   color: white;
   border-radius: 50%;
+  animation: team-pop .36s cubic-bezier(.18, .9, .3, 1.25) backwards;
+}
+@keyframes team-pop {
+  from { transform: scale(.25) rotate(-20deg); opacity: 0; }
 }
 .team.enemy { background: #b83224; }
 .seat-copy { min-width: 0; max-width: 100%; }
@@ -244,14 +256,98 @@
   transform: translate(-50%,-50%);
   opacity: .76;
 }
-.trick.top { top: 29%; left: 50%; --dy: -10cqh; }
-.trick.left { top: 50%; left: 27%; --dx: -10cqw; }
-.trick.right { top: 50%; left: 73%; --dx: 10cqw; }
-.trick.bottom { top: 81%; left: 50%; --dy: 10cqh; }
+.trick.top { top: 29%; left: 50%; --dy: -16cqh; --rot: -5deg; }
+.trick.left { top: 50%; left: 27%; --dx: -16cqw; --rot: -7deg; }
+.trick.right { top: 50%; left: 73%; --dx: 16cqw; --rot: 7deg; }
+.trick.bottom { top: 81%; left: 50%; --dy: 16cqh; --rot: 5deg; }
 .trick.latest { opacity: 1; }
 .played {
+  position: relative;
   gap: 3px;
-  animation: lay .25s cubic-bezier(.22,.85,.3,1.12);
+  will-change: transform, opacity;
+  animation: play-throw .34s cubic-bezier(.18, .92, .28, 1.06) backwards;
+}
+.played::before {
+  content: '';
+  position: absolute;
+  inset: -6px -10px;
+  border-radius: 14px;
+  border: 1.5px solid #ffe49b88;
+  box-shadow: 0 0 14px #f5c35e44;
+  pointer-events: none;
+  opacity: 0;
+  animation: play-ripple .42s ease-out forwards;
+}
+.played .face {
+  animation: card-land .3s cubic-bezier(.18, .92, .3, 1.08) calc(var(--i, 0) * 32ms) backwards;
+}
+.played.play-single {
+  animation-duration: .32s;
+}
+.played.play-pair {
+  animation-duration: .36s;
+}
+.played.play-four {
+  animation: play-slam .44s cubic-bezier(.16, .95, .28, 1.1) backwards;
+}
+.played.play-four::before {
+  border-color: #ffd877cc;
+  box-shadow: 0 0 18px #f5be5277;
+}
+.played.play-triple::before,
+.played.play-straight::before,
+.played.play-flush::before,
+.played.play-full_house::before,
+.played.play-four_with_one::before,
+.played.play-straight_flush::before {
+  border-width: 2px;
+  border-color: #ffe28ee0;
+  box-shadow: 0 0 22px #ffcf6675;
+  animation-duration: .56s;
+}
+.played.play-straight .face,
+.played.play-straight_flush .face {
+  animation: card-wave .38s cubic-bezier(.18, .92, .3, 1.12) calc(var(--i, 0) * 48ms) backwards;
+}
+.played.play-flush .face {
+  box-shadow: inset 0 0 0 1px #ffd47a99, 0 4px 12px #00151055, 0 0 14px #f5c65f44;
+}
+.played.play-full_house,
+.played.play-four_with_one,
+.played.play-straight_flush {
+  animation: play-slam .48s cubic-bezier(.15, .95, .26, 1.12) backwards;
+}
+.played.play-four_with_one::before,
+.played.play-straight_flush::before {
+  border-color: #ff9c5ee6;
+  box-shadow: 0 0 26px #f25a3488, inset 0 0 14px #ffe89e55;
+}
+.played.play-straight_flush .face {
+  box-shadow: inset 0 0 0 1.5px #ffe599, 0 5px 15px #00151066, 0 0 18px #ffd46a66;
+}
+@keyframes play-throw {
+  0% { transform: translate3d(var(--dx), var(--dy), 0) scale(.72) rotate(var(--rot, 0deg)); opacity: .2; }
+  68% { transform: translate3d(0, -2px, 0) scale(1.04) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); opacity: 1; }
+}
+@keyframes play-slam {
+  0% { transform: translate3d(var(--dx), var(--dy), 0) scale(1.24) rotate(var(--rot, 0deg)); opacity: .25; }
+  58% { transform: translate3d(0, 2px, 0) scale(.95) rotate(0deg); opacity: 1; }
+  80% { transform: translate3d(0, -1px, 0) scale(1.03) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); opacity: 1; }
+}
+@keyframes card-land {
+  from { transform: translate3d(0, -6px, 0) scale(.92); }
+  to { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes card-wave {
+  0% { transform: translate3d(-12px, -10px, 0) scale(.86) rotate(-5deg); opacity: .2; }
+  65% { transform: translate3d(0, -3px, 0) scale(1.05) rotate(1deg); opacity: 1; }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); opacity: 1; }
+}
+@keyframes play-ripple {
+  0% { transform: scale(.86); opacity: .88; }
+  100% { transform: scale(1.18); opacity: 0; }
 }
 @keyframes lay {
   from { transform: translate(var(--dx),var(--dy)) scale(.84); opacity: .35; }
@@ -270,7 +366,10 @@
   display: block;
   color: #fdf0cb;
   font: clamp(22px, 3.2cqw, 38px) var(--brush);
-  animation: reveal .2s;
+  animation: pass-in .26s ease-out backwards;
+}
+@keyframes pass-in {
+  from { transform: translate3d(calc(var(--dx) * .35), calc(var(--dy) * .35), 0) scale(.86); opacity: 0; }
 }
 .face {
   display: block;
@@ -335,7 +434,9 @@
   .hand-card:not(:disabled):hover[aria-pressed=false] .face { transform: translateY(-6px); }
 }
 @keyframes deal {
-  from { translate: 0 35%; rotate: -5deg; opacity: 0; }
+  0% { translate: 0 38%; rotate: -7deg; scale: .88; opacity: 0; }
+  70% { translate: 0 -3px; rotate: .6deg; scale: 1.02; opacity: 1; }
+  100% { translate: 0 0; rotate: 0deg; scale: 1; opacity: 1; }
 }
 .hand-zone p { align-self: center; color: var(--gold); }
 .controls {
@@ -456,10 +557,10 @@
   .rank-picker { gap: 5px; }
 }
 @media (max-width: 369px) {
-  .game-header { gap: 6px; font-size: 12px; }
-  .game-header strong { font-size: 21px; }
-  .game-header > button { border: none; width: 32px; }
-  .called-card .truncate { max-width: 13vw; }
+  .game-header { gap: 4px; font-size: 12px; }
+  .game-header strong { font-size: 20px; }
+  .game-header > button { border: none; width: 30px; height: 30px; }
+  .called-card .truncate { max-width: 11vw; }
   .controls { gap: 4px; }
   .controls.active .turn-note { font-size: 12px; }
   .seat-copy strong, .seat-copy b { font-size: 12px; }
