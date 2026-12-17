@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import { ArrowLeftRight, BookOpen, ChevronRight, LogOut, RotateCcw, Settings, Timer } from '@lucide/vue';
+import { ArrowLeftRight, ChevronRight, LogOut, RotateCcw, Settings, Timer } from '@lucide/vue';
 import { audioEngine } from '../audio';
 import { cardKey, cardName, modeNames, playNames, selectRange } from '../cards';
 import {
@@ -9,6 +9,7 @@ import {
 import { usePreferences } from '../preferences';
 import type { Card, GameState, LiveGameEvent, Panel, RoomState } from '../types';
 import CardView from './CardView.vue';
+import CalledCard from './CalledCard.vue';
 import PlayerSeat from './PlayerSeat.vue';
 import CallPanel from './CallPanel.vue';
 import Countdown from './Countdown.vue';
@@ -240,13 +241,9 @@ onUnmounted(() => {
       </button>
       <em v-else-if="room.mode !== 'dahua'" class="variant">{{ room.mode === 'tribute' ? '贡牌' : '积分' }}</em>
       <span class="room-code">{{ room.testing ? '测试' : '房间' }} {{ room.roomId }}</span>
-      <div v-if="game.call" class="called-card">
-        <span class="truncate">{{ name(game.call.callerSeat) }}</span>叫
-        <CardView :card="game.call" />
-      </div>
+      <CalledCard v-if="game.call" :call="game.call" :players="game.result?.totals ?? room.players" />
       <RoomChat :key="String(game.calling)" :seat="seat" />
-      <button class="settings-button" aria-label="声音与动画设置" @click="emit('panel', 'settings')"><Settings :size="20" /></button>
-      <button class="rules-button" aria-label="玩法说明" @click="emit('panel', 'rules')"><BookOpen :size="20" /></button>
+      <button aria-label="设置" @click="emit('panel', 'settings')"><Settings :size="20" /></button>
     </header>
     <div class="table-container" :class="{ calling: game.calling }">
       <section class="arena" aria-label="牌桌">
@@ -281,7 +278,7 @@ onUnmounted(() => {
         </div>
         <div v-else-if="game.call && game.turn?.mustIncludeDiamondFour" class="announcement" role="status">
           <CardView :card="game.call" />
-          <span class="truncate">{{ name(game.call.callerSeat) }} 叫了 {{ cardName(game.call) }}</span>
+          <span><bdi>{{ name(game.call.callerSeat) }}</bdi> 叫了 {{ cardName(game.call) }}</span>
         </div>
         <div v-else class="crest" aria-hidden="true">
           <img src="/mark.svg" alt="" /><span>{{ room.mode === 'dahua' ? '打花' : '打朋友' }}</span>

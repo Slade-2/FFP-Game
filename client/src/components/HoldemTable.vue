@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import { BookOpen, Coins, LogOut, Settings, Timer, Trophy, WifiOff } from '@lucide/vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { Coins, LogOut, Settings, Timer, Trophy, WifiOff } from '@lucide/vue';
 import type { HoldemState } from '../../../server/holdem';
 import { audioEngine } from '../audio';
 import {
   createBannerEffect, createBigPlayEffect, diffHoldemState, getPlayEffect, type TableEffectEvent,
 } from '../experience';
 import { usePreferences } from '../preferences';
+import { chipCount, chipMoves, flyChips, POT_INTERVAL } from '../holdemChips';
 import type { Panel, RoomState } from '../types';
 import { cardKey } from '../cards';
 import CardView from './CardView.vue';
@@ -15,7 +16,7 @@ import HoldemControls from './HoldemControls.vue';
 import RoomChat from './RoomChat.vue';
 import TableEffects from './TableEffects.vue';
 
-const props = defineProps<{ state: HoldemState; room: RoomState; seat: number; busy: boolean; fresh: boolean }>();
+const props = defineProps<{ state: HoldemState; room: RoomState; seat: number; busy: boolean; live: boolean }>();
 const emit = defineEmits<{
   act: [event: string, data: object]; panel: [name: Panel]; notify: [message: string];
 }>();
@@ -24,6 +25,8 @@ const { animationsActive } = usePreferences();
 const activeEffect = shallowRef<TableEffectEvent | null>(null);
 const feltShake = ref(false);
 const potBump = ref(false);
+const chipLayer = ref<HTMLElement>();
+let chipsInAt = 0;
 const flippedBoard = ref<Record<number, number>>({});
 const seatPulse = ref<Record<number, 'bet' | 'allin' | 'out'>>({});
 const dealKey = ref(0);
@@ -33,6 +36,15 @@ let potTimer = 0;
 let flipTimer = 0;
 let pulseTimer = 0;
 let outcomeTimer = 0;
+
+function clearChips() {
+  chipsInAt = 0;
+  const layer = chipLayer.value;
+  if (!layer) return;
+  layer.getAnimations?.({ subtree: true }).forEach(a => a.cancel());
+  layer.replaceChildren();
+  layer.parentElement?.querySelectorAll('.pot-stack').forEach(pile => pile.getAnimations?.().forEach(a => a.cancel()));
+}
 
 function showEffect(fx: TableEffectEvent | null) {
   window.clearTimeout(effectTimer);
@@ -60,6 +72,7 @@ function triggerPotBump() {
   potBump.value = false;
   window.clearTimeout(potTimer);
   requestAnimationFrame(() => {
+    if (!animationsActive.value) return;
     potBump.value = true;
     potTimer = window.setTimeout(() => { potBump.value = false; }, 320);
   });
@@ -105,8 +118,13 @@ const seats = computed(() => {
   });
 });
 
-function handleHoldemDiff(prev: HoldemState | null, next: HoldemState, enteredFresh: boolean) {
-  const events = diffHoldemState(prev, next, props.seat, enteredFresh);
+function handleHoldemDiff(prev: HoldemState | null, next: HoldemState) {
+  if (!props.live || prev?.handNumber !== next.handNumber) {
+    clearChips();
+    window.clearTimeout(outcomeTimer);
+  }
+  if (!props.live) return;
+  const events = diffHoldemState(prev, next, props.seat, props.live);
   if (!events.length) return;
 
   let playedShowdownSfx = false;
@@ -114,11 +132,17 @@ function handleHoldemDiff(prev: HoldemState | null, next: HoldemState, enteredFr
   const pulses: Array<[number, 'bet' | 'allin' | 'out']> = [];
 
   for (const evt of events) {
+    if (chipLayer.value && animationsActive.value && (evt.type === 'deal' || evt.type === 'action')) {
+      const duration = flyChips(chipLayer.value, chipMoves(evt, next), next.big);
+      if (duration) chipsInAt = Math.max(chipsInAt, performance.now() + duration);
+    }
     switch (evt.type) {
       case 'deal':
         dealKey.value++;
         flippedBoard.value = {};
         audioEngine.play('deal');
+        audioEngine.play('bet');
+        triggerPotBump();
         showEffect(createBannerEffect('deal', ''));
         break;
       case 'board-flip': {
@@ -165,9 +189,19 @@ function handleHoldemDiff(prev: HoldemState | null, next: HoldemState, enteredFr
       }
       case 'hand-result': {
         window.clearTimeout(outcomeTimer);
-        const delay = playedShowdownSfx ? 420 : 120;
+        // 最后一笔筹码先落桌，再依次分池。只延后视觉和提示音，行动与发牌照常。
+        const delay = Math.max(playedShowdownSfx ? 420 : 120, chipsInAt - performance.now() + 50);
+        const moves = chipMoves(evt, next);
+        if (chipLayer.value && animationsActive.value) {
+          const layer = chipLayer.value;
+          layer.parentElement?.querySelectorAll('.pot-stack').forEach((pile, i) => {
+            pile.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 110, delay: delay + i * POT_INTERVAL, fill: 'backwards' });
+          });
+          flyChips(layer, moves, next.big, delay);
+        }
         if (evt.wonByMe) {
-          outcomeTimer = window.setTimeout(() => audioEngine.play('win'), delay);
+          const firstWin = moves.find(m => m.kind === 'award' && m.seat === props.seat);
+          outcomeTimer = window.setTimeout(() => audioEngine.play('win'), delay + (firstWin?.pot ?? 0) * POT_INTERVAL);
           if (!shownMajorBanner) {
             showEffect(createBannerEffect('win', '收下底池'));
             shownMajorBanner = true;
@@ -207,9 +241,10 @@ function handleHoldemDiff(prev: HoldemState | null, next: HoldemState, enteredFr
 const now = ref(Date.now());
 const timer = window.setInterval(() => { now.value = Date.now(); }, 500);
 onMounted(() => {
-  handleHoldemDiff(null, props.state, props.fresh);
+  handleHoldemDiff(null, props.state);
 });
-onUnmounted(() => {
+onBeforeUnmount(() => {
+  clearChips();
   window.clearInterval(timer);
   window.clearTimeout(effectTimer);
   window.clearTimeout(shakeTimer);
@@ -225,6 +260,7 @@ const blindClock = computed(() => {
 });
 watch(animationsActive, active => {
   if (!active) {
+    clearChips();
     showEffect(null);
     feltShake.value = false;
     potBump.value = false;
@@ -233,8 +269,8 @@ watch(animationsActive, active => {
   }
 });
 watch(() => props.state, (next, prev) => {
-  handleHoldemDiff(prev, next, false);
-});
+  handleHoldemDiff(prev, next);
+}, { flush: 'post' });
 watch(() => mine.value.rank, rank => {
   if (rank && rank > 1) emit('notify', '你已淘汰 · ' + (tied(rank) ? '并列' : '') + '第 ' + rank + ' 名');
 });
@@ -254,14 +290,22 @@ watch(() => mine.value.rank, rank => {
       </div>
       <span class="hand-count">第 {{ state.handNumber }} 手</span>
       <RoomChat :seat="seat" />
-      <button aria-label="声音与动画设置" @click="emit('panel', 'settings')"><Settings :size="19" /></button>
-      <button aria-label="玩法说明" @click="emit('panel', 'rules')"><BookOpen :size="19" /></button>
+      <button aria-label="设置" @click="emit('panel', 'settings')"><Settings :size="19" /></button>
     </header>
 
     <section class="holdem-arena" aria-label="德州牌桌">
       <div class="felt" :class="{ shake: feltShake }" aria-hidden="true" />
-      <section class="board" aria-label="公共牌和底池">
-        <div class="pot-total" :class="{ bump: potBump }"><Coins :size="18" />底池 <b>{{ pot }}</b><span>{{ state.result?.showdown ? '摊牌' : streets[state.street] }}</span></div>
+      <div ref="chipLayer" class="chip-layer" aria-hidden="true" />
+      <section class="board" :class="{ settled: state.result }" aria-label="公共牌和底池">
+        <div class="pot-total" :class="{ bump: potBump }">
+          <i v-if="state.pots.length === 1" class="pot-stack poker-chip" data-chip-pot="0" :style="{ '--count': chipCount(pot, state.big) }" aria-hidden="true" />
+          <Coins v-else :size="18" />
+          底池 <b>{{ pot }}</b><span>{{ state.result?.showdown ? '摊牌' : streets[state.street] }}</span>
+          <strong
+            v-if="activeEffect?.title" :key="activeEffect.id" class="pot-banner"
+            :title="activeEffect.subtitle" :style="{ '--duration': activeEffect.durationMs + 'ms' }"
+          >{{ activeEffect.title }}</strong>
+        </div>
         <div class="board-cards">
           <template v-for="(_, i) in 5" :key="i">
             <CardView
@@ -275,7 +319,10 @@ watch(() => mine.value.rank, rank => {
           </template>
         </div>
         <div v-if="state.pots.length > 1" class="pot-list">
-          <span v-for="(amount, i) in state.pots" :key="i"><template v-if="i">边<i>池</i>{{ i }}</template><template v-else>主池</template> {{ amount }}</span>
+          <span v-for="(amount, i) in state.pots" :key="i">
+            <i class="pot-stack poker-chip" :data-chip-pot="i" :style="{ '--count': chipCount(amount, state.big) }" aria-hidden="true" />
+            <template v-if="i">边<i>池</i>{{ i }}</template><template v-else>主池</template> {{ amount }}
+          </span>
         </div>
       </section>
 
@@ -287,6 +334,7 @@ watch(() => mine.value.rank, rank => {
           'pulse-out': seatPulse[p.seat] === 'out',
         }]" :aria-label="p.member.nickname + (p.own ? '（我）' : '')" :aria-current="p.active"
         :data-chat-stop="p.own ? '' : undefined"
+        :data-chip-seat="p.seat"
       >
         <div v-if="p.cards.length" :key="dealKey + '-' + p.cards.length" class="hole-pair" :aria-label="p.own ? '我的底牌' : p.member.nickname + '的底牌'">
           <CardView v-for="(card, ci) in p.cards" :key="cardKey(card)" :card="card" :class="{ compact: !p.own }" :style="{ '--ci': ci }" />
@@ -306,7 +354,7 @@ watch(() => mine.value.rank, rank => {
           <span class="seat-status">{{ p.status }}</span>
         </div>
       </article>
-      <TableEffects :effect="activeEffect" />
+      <TableEffects :effect="activeEffect" ambient />
     </section>
 
     <div class="holdem-dock" data-chat-stop>

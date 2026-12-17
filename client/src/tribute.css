@@ -155,12 +155,12 @@
   .trade-prompt { font-size: 15px; }
   .trade-action .primary { width: 135px; min-height: 40px; font-size: 15px; }
 }
-@media (max-width: 720px) and (orientation: portrait), (max-width: 540px) {
+@media (max-width: 720px) and (orientation: portrait) {
   .exchange { --edge: 10px; --space: 12px; }
   .exchange .game-header { gap: 3px; min-height: 48px; }
   .exchange .game-header .stage-nav { gap: 1px; }
   .stage-nav b { padding: 4px 9px; font-size: 13px; }
-  .trade-desk { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 4px 0 8px; }
+  .trade-desk { grid-template-columns: minmax(0, 1fr); gap: 36px; padding: 4px 0 8px; }
   .ledger { --inset: 6px; padding: 11px 16px; min-height: 18dvh; }
   .ledger header { margin-bottom: 3px; }
   .pending-returns { gap: 4px; }
@@ -181,7 +181,7 @@
   .exchange .game-header { min-height: 36px; }
   .exchange .game-header button { width: 32px; height: 32px; }
   .stage-nav b { padding: 3px 7px; font-size: 12px; }
-  .trade-desk { gap: 10px; padding-block: 3px 6px; }
+  .trade-desk { padding-block: 3px 6px; }
   .ledger { --inset: 5px; padding: 9px 11px; border-radius: 16px; }
   .ledger::before { border-radius: 11px; }
   .ledger header { margin-bottom: 2px; padding-bottom: 2px; font-size: 11px; }
@@ -195,6 +195,8 @@
   .hand-grid { padding-top: 5px; }
 }
 @media (orientation: landscape) and (max-height: 540px) {
+  .trade-desk { gap: 10px; padding-bottom: 32px; }
+  .ledger { padding-block: 7px; }
   .paired .transfer { min-height: min(9dvh, 44px); }
   .hand-grid { --w: min(4.7cqw, 8.8dvh); }
   .trade-card[aria-pressed=true] { transform: translateY(-5px); }

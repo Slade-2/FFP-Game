@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { ArrowLeft, ChevronRight, History, RefreshCw, Trophy, X } from '@lucide/vue';
-import { modeNames, signed } from '../cards';
+import { modeNames, playNames, signed } from '../cards';
 import TransferList from './TransferList.vue';
 import SettingsPanel from './SettingsPanel.vue';
 import type { GameMode, GameState, LeaderboardPlayer, MatchHistory, Panel, ScoreTotal } from '../types';
@@ -14,7 +14,7 @@ const props = defineProps<{
   seat: number | null;
   tribute: GameState['tribute'];
 }>();
-const emit = defineEmits<{ close: []; leave: [] }>();
+const emit = defineEmits<{ close: []; leave: []; panel: [name: Panel] }>();
 const titles: Record<Panel, string> = {
   rules: '玩法说明', review: '本局换牌记录', records: '对局记录', leaderboard: '积分榜', leave: '离开牌局？', settings: '设置',
 };
@@ -58,12 +58,18 @@ onMounted(() => {
   if (props.panel === 'records' || props.panel === 'leaderboard') void load();
 });
 onUnmounted(() => controller?.abort());
+watch(() => props.panel, panel => {
+  const target = panel === 'rules' ? '.rules-back' : '.rules-link';
+  if (dialog.value) dialog.value.scrollTop = 0;
+  dialog.value?.querySelector<HTMLButtonElement>(target)?.focus();
+}, { flush: 'post' });
 </script>
 
 <template>
   <dialog ref="dialog" :class="{ 'review-dialog': panel === 'review' }" aria-labelledby="panel-title" @cancel.prevent="emit('close')" @click.self="emit('close')">
     <section class="paper modal">
       <header>
+        <button v-if="panel === 'rules'" class="rules-back" aria-label="返回设置" @click="emit('panel', 'settings')"><ArrowLeft :size="20" /></button>
         <h2 id="panel-title">{{ titles[panel] }}</h2>
         <button v-if="panel === 'leaderboard'" aria-label="刷新积分榜" :disabled="loading" @click="load"><RefreshCw :size="18" /></button>
         <button aria-label="关闭" @click="emit('close')"><X :size="22" /></button>
@@ -82,7 +88,7 @@ onUnmounted(() => controller?.abort());
           <TransferList :transfers="tribute.returns" :players="players" :seat="seat" />
         </section>
       </component>
-      <SettingsPanel v-if="panel === 'settings'" />
+      <SettingsPanel v-if="panel === 'settings'" @rules="emit('panel', 'rules')" />
       <div v-else-if="panel === 'leave'" class="confirm">
         <p v-if="mode === 'holdem'">离开后仍保留座位并照常下盲。超时能过则过，否则弃牌。凭原房号可重新入座，比赛照常计分。</p>
         <p v-else>离开后将由系统托管，本局仍按原规则结算。</p>
@@ -112,7 +118,8 @@ onUnmounted(() => controller?.abort());
         <h3>怎么管牌</h3>
         <p>点数从大到小为 3、2、A、K、Q、J、10 至 4。花色从大到小为 ♠、♥、♣、♦。</p>
         <p>单张须同花色点数更大，或同点数花色更大。对子先比点数，再比最大花色。三张和四张各自只比点数。跟牌张数须相同。</p>
-        <p>五张从大到小为同花顺、四带一、三带二、同花、顺子。四带一和三带二比主牌点数，其余比最大牌的点数再比花色。顺子只能从 4 到 A，不能带 2 或 3。</p>
+        <p>五张从大到小为同花顺、{{ playNames.FOUR_WITH_ONE }}、{{ playNames.FULL_HOUSE }}、{{ playNames.FLUSH }}、顺子。</p>
+        <p>炸弹是四张同点牌加一张单牌，葫芦是三张同点牌加一对，都比主牌点数。清一色是五张同一花色的牌。清一色、顺子和同花顺先比最大牌的点数，再比花色。顺子只能从 4 到 A，不能带 2 或 3。</p>
         <h3>打花 · 个人战</h3>
         <p>按出完顺序，依次得 +4、+2、−2、−4 分。</p>
         <h3>打朋友 · 暗队友</h3>

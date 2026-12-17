@@ -65,7 +65,6 @@ function layout() {
 watch(() => chat.messages, scrollLatest, { flush: 'post' });
 watch(() => chat.open, (open, _, cleanup) => {
   if (!open) return;
-  chat.preview = null;
   chat.unread = 0;
   const observer = new ResizeObserver(layout);
   document.querySelectorAll('main, [data-chat-stop], [data-chat-avoid]').forEach(el => observer.observe(el));
@@ -92,10 +91,6 @@ onUnmounted(() => { chat.open = false; });
     <b v-if="chat.unread">{{ chat.unread > 99 ? '99+' : chat.unread }}</b>
   </button>
   <Teleport to=".app-shell">
-    <div v-if="chat.preview && !chat.open" :key="chat.preview.id" class="chat-preview" role="status">
-      <strong class="truncate">{{ chat.preview.nickname }}</strong>
-      <span class="truncate">{{ chat.preview.text }}</span>
-    </div>
     <aside v-if="chat.open" ref="panel" class="chat-panel" aria-label="房间聊天" @keydown.esc="chat.open = false">
       <header><strong>房间聊天</strong><button aria-label="关闭聊天" @click="chat.open = false"><X :size="20" /></button></header>
       <ol ref="log" aria-live="polite" aria-label="聊天记录">
@@ -104,6 +99,7 @@ onUnmounted(() => { chat.open = false; });
         </li>
         <li v-if="!chat.messages.length" class="quiet">向同桌好友打个招呼吧</li>
       </ol>
+      <div class="chat-lane-slot" aria-hidden="true" />
       <section class="chat-quick" aria-label="快捷消息">
         <div>
           <button v-for="item in emojis" :key="item" :disabled="sending" @click="send(item)">{{ item }}</button>
@@ -146,27 +142,6 @@ onUnmounted(() => { chat.open = false; });
   font: 700 11px/17px system-ui;
   box-shadow: 0 0 0 1px #ffefbb;
 }
-.chat-preview {
-  position: fixed;
-  top: calc(var(--top) + 5px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  padding: 8px 15px;
-  max-width: min(72vw, 490px);
-  border: 1px solid #e2bb77a1;
-  background: #042e29f5;
-  box-shadow: 0 4px 12px #0017134d;
-  color: #fffdf4;
-  font-size: 14px;
-  border-radius: 18px;
-  pointer-events: none;
-  z-index: 16;
-  animation: reveal .12s;
-}
-.chat-preview strong { color: var(--gold); flex: none; max-width: 9em; }
 .chat-panel {
   --y: max(var(--chat-top, 8px), var(--top));
   position: fixed;
@@ -182,7 +157,7 @@ onUnmounted(() => { chat.open = false; });
   border: 1px solid #dbbd81;
   box-shadow: 0 12px 50px #00181491;
   display: grid;
-  grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) auto auto auto / minmax(0, 1fr);
   overflow: hidden;
   container-type: size;
 }
@@ -197,7 +172,11 @@ li bdi { color: #865019; font-weight: 700; margin-right: .65em; }
 li.mine bdi { color: #11735e; }
 li span { unicode-bidi: isolate; }
 .quiet { color: var(--muted); text-align: center; font-size: 13px; }
-.chat-quick { grid-row: 3; border-top: 1px solid #dfcca6; padding: 3px 8px 0; }
+.chat-lane-slot { grid-row: 3; }
+@container (min-height: 158px) {
+  .app-shell:has(.danmaku) .chat-lane-slot { height: 32px; }
+}
+.chat-quick { grid-row: 4; border-top: 1px solid #dfcca6; padding: 3px 8px 0; }
 .chat-quick div { gap: 3px; }
 .chat-quick div:first-child button { font-size: 21px; flex: 1 0 34px; }
 .chat-quick div + div { flex-wrap: wrap; gap: 5px; }
@@ -209,7 +188,7 @@ li span { unicode-bidi: isolate; }
   flex: 1 0 22%;
   white-space: nowrap;
 }
-form { grid-row: 4; padding: 7px; gap: 5px; }
+form { grid-row: 5; padding: 7px; gap: 5px; }
 input { width: 100%; height: 38px; border: 1px solid #d2be98; background: #fff; border-radius: 9px; padding: 0 9px; font-size: 16px; }
 form button { border-radius: 9px; color: #fff7db; background: #12634f; }
 form button:disabled { background: #788f83; }

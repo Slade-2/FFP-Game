@@ -16,7 +16,6 @@ export const chatKey: InjectionKey<{
   messages: ChatMessage[];
   unread: number;
   open: boolean;
-  preview: ChatMessage | null;
   send: (text: string) => Promise<boolean>;
 }> = Symbol('room-chat');
 
@@ -40,13 +39,14 @@ export function useGame() {
   const holdem = shallowRef<HoldemState | null>(null);
   const standings = shallowRef<TournamentResult | null>(null);
   const chat = shallowReactive({
-    messages: [] as ChatMessage[], unread: 0, open: false, preview: null as ChatMessage | null, send: sendChat,
+    messages: [] as ChatMessage[], unread: 0, open: false, send: sendChat,
   });
   provide(chatKey, chat);
   const connected = ref(false);
   const pending = ref(false);
   const toast = ref('');
-  const freshHoldem = ref(false);
+  const liveHoldem = ref(false);
+  let joining = false;
   const liveListeners = new Set<(event: LiveGameEvent) => void>();
   let liveSeq = 0;
   let freshDeal = false;
@@ -54,7 +54,6 @@ export function useGame() {
   let freshCall = false;
   let publicCallRevealed = false;
   let toastTimer: number;
-  let previewTimer: number;
   let restoreTimer: number;
   let connection = 0;
 
@@ -99,13 +98,12 @@ export function useGame() {
     room.value = null;
     holdem.value = null;
     standings.value = null;
-    freshHoldem.value = false;
+    liveHoldem.value = false;
     freshDeal = false;
     freshTribute = false;
     freshCall = false;
     publicCallRevealed = false;
-    window.clearTimeout(previewTimer);
-    Object.assign(chat, { messages: [], unread: 0, open: false, preview: null });
+    Object.assign(chat, { messages: [], unread: 0, open: false });
     pending.value = false;
     Object.assign(game, emptyGame());
     history.replaceState(null, '', location.pathname);
@@ -117,10 +115,12 @@ export function useGame() {
     if (!name && !restoring) return notify('请先输入昵称');
     const epoch = connection;
     pending.value = true;
+    joining = 'roomId' in data;
     const reply = await request('mode' in data ? 'room:create' : 'room:join', {
       ...data, nickname: name, playerToken: token.value || undefined,
     });
     if (connection !== epoch) return;
+    joining = false;
     pending.value = false;
     if (!reply.ok) {
       if (restoring) {
@@ -192,14 +192,7 @@ export function useGame() {
       resetRoom();
       notify('你已在其他页面进入该房间');
     });
-    socket.on('room:state', (state: RoomState) => {
-      if (room.value?.phase === 'waiting' && state.phase === 'playing' && state.mode === 'holdem') {
-        freshHoldem.value = true;
-      } else if (state.phase === 'waiting') {
-        freshHoldem.value = false;
-      }
-      room.value = state;
-    });
+    socket.on('room:state', (state: RoomState) => { room.value = state; });
     socket.on('chat:history', (messages: ChatMessage[]) => {
       const last = chat.messages.at(-1)?.id ?? 0;
       if (!chat.open && seat.value !== null) {
@@ -209,21 +202,20 @@ export function useGame() {
     });
     socket.on('chat:message', (message: ChatMessage) => {
       chat.messages = [...chat.messages, message].slice(-CHAT_HISTORY);
-      if (chat.open) return;
-      if (message.seat !== seat.value) chat.unread++;
-      chat.preview = message;
-      window.clearTimeout(previewTimer);
-      previewTimer = window.setTimeout(() => { chat.preview = null; }, 3800);
+      if (!chat.open && message.seat !== seat.value) chat.unread++;
+      pushLive({ kind: 'chat', message });
     });
     socket.on('holdem:state', (state: HoldemState) => {
+      // 加入和原连接重连都会在应答前收到快照，不补播断线期间的下注和派奖。
+      liveHoldem.value = !joining;
       const offset = Date.now() - state.serverNow;
       standings.value = null;
       holdem.value = { ...state, deadline: state.deadline + offset, nextAt: state.nextAt + offset };
     });
     socket.on('holdem:over', (result: TournamentResult) => {
-      const live = holdem.value !== null;
+      const live = !joining && holdem.value !== null;
       holdem.value = null;
-      freshHoldem.value = false;
+      liveHoldem.value = false;
       standings.value = result;
       if (live && seat.value !== null) {
         const me = result.find(row => row.seat === seat.value);
@@ -343,7 +335,6 @@ export function useGame() {
   }
 
   onUnmounted(() => {
-    window.clearTimeout(previewTimer);
     window.clearTimeout(toastTimer);
     window.clearTimeout(restoreTimer);
     window.removeEventListener('online', resume);
@@ -355,6 +346,6 @@ export function useGame() {
 
   return {
     room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-    freshHoldem, subscribeLive, enter, act, leave, notify, reconnect,
+    liveHoldem, subscribeLive, enter, act, leave, notify, reconnect,
   };
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { BookOpen, History, Settings, Trophy, WifiOff } from '@lucide/vue';
+import { History, Settings, Trophy, WifiOff } from '@lucide/vue';
 import Lobby from './components/Lobby.vue';
 import TributeTable from './components/TributeTable.vue';
 import GameTable from './components/GameTable.vue';
@@ -8,6 +8,7 @@ import HoldemTable from './components/HoldemTable.vue';
 import HoldemResults from './components/HoldemResults.vue';
 import PanelDialog from './components/PanelDialog.vue';
 import Results from './components/Results.vue';
+import ChatDanmaku from './components/ChatDanmaku.vue';
 import { audioEngine } from './audio';
 import { classifyGameOutcome, getPlayEffect } from './experience';
 import { usePreferences } from './preferences';
@@ -17,7 +18,7 @@ import type { Panel } from './types';
 const { prefs } = usePreferences();
 const {
   room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-  freshHoldem, subscribeLive, enter, act, leave, notify, reconnect,
+  liveHoldem, subscribeLive, enter, act, leave, notify, reconnect,
 } = useGame();
 const panel = ref<Panel | null>(null);
 const playing = computed(() => room.value && (room.value.phase !== 'waiting' || !!standings.value) && seat.value !== null);
@@ -121,7 +122,7 @@ watch([playing, standings], () => { panel.value = null; });
           @again="standings = null" @leave="leave" @records="panel = 'records'" @panel="panel = $event"
         />
         <HoldemTable
-          v-else-if="holdem" :state="holdem" :room="room" :seat="seat" :busy="busy" :fresh="freshHoldem"
+          v-else-if="holdem" :state="holdem" :room="room" :seat="seat" :busy="busy" :live="liveHoldem"
           @act="act" @panel="panel = $event" @notify="notify"
         />
       </template>
@@ -136,7 +137,7 @@ watch([playing, standings], () => { panel.value = null; });
         @act="act" @panel="panel = $event" @notify="notify" @settle="finishing = false"
       />
       <Results
-        v-else :room="room" :seat="seat" :result="game.result" :rematch="game.rematch"
+        v-else :room="room" :seat="seat" :result="game.result" :rematch="game.rematch" :call="game.call"
         :busy="busy" :has-review="game.tribute?.stage === 'done'" @review="panel = 'review'"
         @vote="act('game:rematch', { vote: $event })" @leave="leave" @records="panel = 'records'"
         @panel="panel = $event"
@@ -150,7 +151,6 @@ watch([playing, standings], () => { panel.value = null; });
         <nav aria-label="牌局菜单">
           <button @click="panel = 'leaderboard'"><Trophy />积分榜</button>
           <button @click="panel = 'records'"><History />对局记录</button>
-          <button @click="panel = 'rules'"><BookOpen />玩法说明</button>
           <button @click="panel = 'settings'"><Settings />设置</button>
         </nav>
       </header>
@@ -159,8 +159,10 @@ watch([playing, standings], () => { panel.value = null; });
         :connected="connected" @enter="enter" @leave="leave" @act="act" @notify="notify"
       />
     </template>
+    <ChatDanmaku v-if="room" :key="room.roomId" :seat="seat" :subscribe-live="subscribeLive" />
     <PanelDialog
       v-if="panel" :panel="panel" :token="token" :seat="seat" :tribute="game.tribute" :mode="room?.mode"
+      @panel="panel = $event"
       :players="game.result?.totals ?? room?.players ?? []" @close="panel = null" @leave="panel = null; leave()"
     />
     <div v-if="!connected" class="notice reconnect" role="status">

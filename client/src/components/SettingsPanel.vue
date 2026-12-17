@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Music, Sparkles, Volume2 } from '@lucide/vue';
+import { BookOpen, ChevronRight, Music, Sparkles, Volume2 } from '@lucide/vue';
 import { audioEngine } from '../audio';
 import { usePreferences } from '../preferences';
 
+defineEmits<{ rules: [] }>();
 const { prefs, reducedMotion, setPreference } = usePreferences();
 const bgmStatus = audioEngine.bgmStatus;
 
@@ -36,7 +37,7 @@ function toggleBgm() {
       <div class="setting-copy">
         <strong>对局与出牌动画</strong>
         <small v-if="reducedMotion">系统已开启减少动态效果，动画已自动停用</small>
-        <small v-else>出牌、大牌型、发牌与关键时刻动效</small>
+        <small v-else>出牌、聊天弹幕、筹码与结算动效</small>
       </div>
       <button
         type="button"
@@ -90,6 +91,11 @@ function toggleBgm() {
         <span />
       </button>
     </div>
+    <button type="button" class="setting-row rules-link" @click="$emit('rules')">
+      <span class="setting-icon"><BookOpen :size="20" /></span>
+      <strong>玩法说明</strong>
+      <ChevronRight :size="19" />
+    </button>
   </div>
 </template>
 
@@ -109,6 +115,9 @@ function toggleBgm() {
 .setting-row + .setting-row {
   border-top: 1px solid #e1d0b0;
 }
+
+.rules-link strong { margin-right: auto; font-weight: 650; }
+.rules-link > svg { color: var(--muted); margin-right: 14px; }
 
 .setting-icon {
   flex: none;

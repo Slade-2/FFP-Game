@@ -1,5 +1,6 @@
 import type { HoldemState } from '../../server/holdem';
 import type { TributeState } from '../../server/tribute';
+import { playNames } from './cards';
 import type { Card, GameOver } from './types';
 
 export type SfxCue =
@@ -60,7 +61,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'single',
     tier: 0,
     isBig: false,
-    label: '单张',
+    label: playNames.SINGLE,
     durationMs: 340,
     particles: 0,
     clouds: false,
@@ -72,7 +73,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'pair',
     tier: 1,
     isBig: false,
-    label: '对子',
+    label: playNames.PAIR,
     durationMs: 380,
     particles: 0,
     clouds: false,
@@ -84,7 +85,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'four',
     tier: 2,
     isBig: false,
-    label: '四张',
+    label: playNames.FOUR,
     durationMs: 460,
     particles: 4,
     clouds: false,
@@ -96,7 +97,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'triple',
     tier: 3,
     isBig: true,
-    label: '三张',
+    label: playNames.TRIPLE,
     durationMs: 640,
     particles: 6,
     clouds: false,
@@ -108,7 +109,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'straight',
     tier: 4,
     isBig: true,
-    label: '顺子',
+    label: playNames.STRAIGHT,
     durationMs: 740,
     particles: 8,
     clouds: false,
@@ -120,7 +121,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'flush',
     tier: 5,
     isBig: true,
-    label: '同花',
+    label: playNames.FLUSH,
     durationMs: 800,
     particles: 10,
     clouds: false,
@@ -132,7 +133,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'full_house',
     tier: 6,
     isBig: true,
-    label: '三带二',
+    label: playNames.FULL_HOUSE,
     durationMs: 860,
     particles: 12,
     clouds: true,
@@ -144,7 +145,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'four_with_one',
     tier: 7,
     isBig: true,
-    label: '四带一',
+    label: playNames.FOUR_WITH_ONE,
     durationMs: 940,
     particles: 14,
     clouds: true,
@@ -156,7 +157,7 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
     style: 'straight_flush',
     tier: 8,
     isBig: true,
-    label: '同花顺',
+    label: playNames.STRAIGHT_FLUSH,
     durationMs: 1050,
     particles: 18,
     clouds: true,
@@ -173,12 +174,14 @@ const SPECS: Record<PlayStyleKey, PlayEffectSpec> = {
 export function getPlayEffect(type: string | null | undefined): PlayEffectSpec {
   switch (type) {
     case 'SINGLE':
-    case '高牌':
       return SPECS.single;
+    case '高牌':
+      return { ...SPECS.single, label: type };
     case 'PAIR':
+      return SPECS.pair;
     case '一对':
     case '两对':
-      return SPECS.pair;
+      return { ...SPECS.pair, label: type };
     case 'FOUR':
       return SPECS.four;
     case 'TRIPLE':
@@ -189,12 +192,12 @@ export function getPlayEffect(type: string | null | undefined): PlayEffectSpec {
     case '顺子':
       return SPECS.straight;
     case 'FLUSH':
-    case '同花':
       return SPECS.flush;
+    case '同花':
+      return { ...SPECS.flush, label: type };
     case 'FULL_HOUSE':
-      return SPECS.full_house;
     case '葫芦':
-      return { ...SPECS.full_house, label: '葫芦' };
+      return SPECS.full_house;
     case 'FOUR_WITH_ONE':
       return SPECS.four_with_one;
     case '四条':
@@ -331,25 +334,22 @@ export function diffHoldemState(
     events.push({ type: 'board-flip', street: next.street, newIndices });
   }
 
-  // Detect player betting / folding / all-in transitions within the same hand
-  if (!newHand) {
-    const streetChanged = next.street !== prev.street;
+  if (!newHand && !prev.result) {
     for (const cur of next.players) {
       const old = prev.players.find(p => p.seat === cur.seat);
       if (!old) continue;
-      if (cur.allIn && !old.allIn) {
-        events.push({ type: 'action', seat: cur.seat, action: 'allin', bet: cur.bet });
+      // bet 是整轮下注，换街时还会清零。结算快照已加回各池奖金和未跟注额。
+      const refund = next.result?.refund;
+      const won = next.result?.awards.reduce((sum, a) =>
+        sum + (a.winners.find(w => w.seat === cur.seat)?.amount ?? 0), 0) ?? 0;
+      const spent = old.chips - cur.chips + won + (refund?.seat === cur.seat ? refund.amount : 0);
+      if (spent > 0) {
+        const action = cur.allIn || cur.action === 'allin' ? 'allin' : cur.action === 'raise' ? 'raise' : 'call';
+        events.push({ type: 'action', seat: cur.seat, action, bet: spent });
       } else if (cur.folded && !old.folded) {
-        events.push({ type: 'action', seat: cur.seat, action: 'fold', bet: cur.bet });
-      } else if (streetChanged && prev.actor === cur.seat) {
-        // Closing action of a street resets p.action/p.bet on the server; infer from chip delta.
-        const spent = old.chips - cur.chips;
-        events.push({ type: 'action', seat: cur.seat, action: spent > 0 ? 'call' : 'check', bet: Math.max(0, spent) });
-      } else if (
-        cur.action
-        && (cur.action !== old.action || cur.bet > old.bet || (cur.action === 'check' && prev.actor === cur.seat && next.actor !== cur.seat))
-      ) {
-        events.push({ type: 'action', seat: cur.seat, action: cur.action, bet: cur.bet });
+        events.push({ type: 'action', seat: cur.seat, action: 'fold', bet: 0 });
+      } else if (prev.actor === cur.seat && (next.street !== prev.street || cur.action === 'check' && prev.turnId !== next.turnId)) {
+        events.push({ type: 'action', seat: cur.seat, action: 'check', bet: 0 });
       }
     }
   }

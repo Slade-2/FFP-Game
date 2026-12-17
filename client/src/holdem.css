@@ -51,7 +51,50 @@
   min-height: 0;
 }
 .holdem-arena .felt { inset: 6% 5%; border-radius: 48% / 50%; }
+.chip-layer {
+  position: absolute;
+  inset: 0 -8px;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+.poker-chip {
+  --chip: #d74730;
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+  width: 1em;
+  aspect-ratio: 1;
+  background:
+    radial-gradient(circle, var(--chip) 0 38%, #ffebbc 40% 46%, var(--chip) 48% 52%, transparent 54%),
+    repeating-conic-gradient(#fff9da 0deg 17deg, var(--chip) 17deg 45deg);
+  border: 1px solid #ffe5a4;
+  box-shadow: 0 2px 0 #712d1c, 0 3px 5px #001e1ba1;
+}
+.pot-stack {
+  position: relative;
+  transform: scaleY(.78) translateY(calc(var(--count) * -.7px));
+  box-shadow: 0 calc(var(--count) * 1.35px) 0 #a13b28, 0 calc(var(--count) * 1.35px + 1px) 0 #ffdba3;
+}
+.pot-list .pot-stack { margin-right: 4px; vertical-align: middle; }
+.settled .pot-stack { opacity: 0; }
+.flying-chip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  font-size: clamp(14px, 3.5cqh, 23px);
+}
+.flying-chip:nth-child(3n) { --chip: #2274ae; }
+.flying-chip.allin, .flying-chip.award {
+  --chip: #cf8314;
+  font-size: clamp(17px, 4.1cqh, 27px);
+  box-shadow: 0 2px 0 #9b491a, 0 0 9px #ffca50b3;
+}
+.flying-chip.allin:nth-child(odd) { --chip: #e3321b; }
+.flying-chip.refund { --chip: #228a71; }
 .holdem-seat {
+  z-index: 2;
   width: min(21cqw, 228px);
   gap: clamp(6px, 1.45cqh, 14px);
   padding: clamp(5px, 1cqh, 12px);
@@ -188,6 +231,7 @@
   100% { box-shadow: 0 0 0 2px #f6c96f, 0 0 22px #ffe28370; }
 }
 .board {
+  z-index: 2;
   --w: min(9cqw, 19cqh, 96px);
   position: absolute;
   top: 48%;
@@ -208,11 +252,31 @@
   box-shadow: inset 0 2px 8px #082a2a42;
 }
 .pot-total {
+  position: relative;
   font-size: clamp(14px, 2.6cqh, 18px);
   color: #ffe8a8;
   text-shadow: 0 1px 3px #0f352d;
   gap: 8px;
   line-height: 1.15;
+}
+.pot-total:has(.pot-banner) { transform-origin: right center; }
+.pot-banner {
+  position: absolute;
+  left: calc(100% + 6px);
+  white-space: nowrap;
+  color: #fff6c9;
+  font: 700 clamp(12px, min(2.6cqh, 4cqw), 20px)/1.1 var(--brush);
+  padding: .15em .3em;
+  background: linear-gradient(#d44926, #941f17);
+  border: 1px solid #fbd785;
+  border-radius: 7px;
+  box-shadow: 0 2px 6px #22120675, inset 0 1px 0 #ffefbf77;
+  animation: pot-banner var(--duration) ease-out both;
+}
+@keyframes pot-banner {
+  0%, 100% { opacity: 0; transform: scale(.8); }
+  18% { opacity: 1; transform: scale(1.08); }
+  32%, 80% { opacity: 1; transform: none; }
 }
 .pot-total b { font-size: 1.48em; color: #fff5cf; }
 .pot-total span { margin-left: 3px; padding-left: 10px; border-left: 1px solid #eddaa97d; color: #def0df; font-size: .9em; }
@@ -262,7 +326,7 @@
 @media (min-width: 551px) and (max-width: 780px) and (orientation: landscape) {
   .holdem-header .room-code { display: none; }
 }
-@media (max-width: 550px), (max-width: 780px) and (orientation: portrait) {
+@media (max-width: 780px) and (orientation: portrait) {
   .holdem-header { flex-wrap: wrap; padding: 6px 0 9px; }
   .hand-count { margin-left: auto; }
   .blind-bar { order: 1; width: 100%; justify-content: space-around; font-size: 13px; gap: 5px; }
@@ -287,15 +351,23 @@
   .hand-result:has(.award:nth-child(3)) header { width: 105px; }
 }
 @media (max-width: 650px) and (orientation: landscape) {
-  .holdem-header .hand-count { display: none; }
+  .holdem-header .hand-count, .holdem-header .room-code { display: none; }
   .blind-bar { padding: 5px; gap: 6px; font-size: 12px; }
+}
+@media (max-width: 550px) and (orientation: landscape) {
+  .holdem-header { gap: 4px; }
+  .holdem-header > strong { font-size: 19px; }
+  .blind-bar { gap: 4px; font-size: 11px; padding-inline: 4px; }
 }
 @media (max-width: 720px) and (orientation: portrait) {
   .hand-result { font-size: 12px; }
   .award { gap: 4px 8px; }
   .award .truncate { max-width: 6.8em; }
-  .hand-result:has(.award:nth-child(4)) { padding-block: 4px; max-height: 25dvh; }
+  .hand-result:has(.award:nth-child(4)) { padding-block: 4px; }
   .award-list:has(.award:nth-child(4)) > * { margin-top: 2px; }
+}
+@media (max-height: 350px) and (orientation: landscape) {
+  .hand-result:has(.award:nth-child(4)) { max-height: 17dvh; }
 }
 @container poker (max-aspect-ratio: 6/5) {
   .holdem-arena .felt { inset: 7% 3% 8%; border-radius: 48% / 27%; }
@@ -339,6 +411,14 @@
   .own .hole-pair { --w: min(16cqw, 10.5cqh); }
   .stack small { display: none; }
 }
+@container poker (max-height: 475px) and (max-aspect-ratio: 6/5) {
+  .position-3 { top: 0; }
+  .position-2, .position-4 { top: max(50px, 14cqh); }
+  .position-1, .position-5 { bottom: max(64px, 20cqh); }
+  .board { top: 52%; gap: 3px; }
+  .board:has(.pot-list) { --w: min(16cqw, 9cqh); }
+  .board:has(.pot-list span:nth-child(4)) { top: 48%; gap: 2px; }
+}
 @container poker (max-height: 320px) and (min-aspect-ratio: 6/5) {
   .holdem-seat { width: 22cqw; }
   .holdem-seat.own { width: min(34cqw, 240px); }
@@ -354,6 +434,7 @@
   .position-0 { bottom: 0; }
   .holdem-seat { padding: 3px 6px; }
   .board { --w: min(9cqw, 14cqh); top: 49%; }
+  .board:has(.pot-list span:nth-child(4)) { top: 50%; gap: 2px; }
   .board .face { font-size: calc(.43 * var(--w)); }
   .board .index { width: 43%; }
   .board .face .pip { width: 44%; }
@@ -365,7 +446,12 @@
 @container poker (max-width: 615px) and (max-height: 380px) {
   .pot-list { gap: 3px; }
   .pot-list span { padding: 1px; }
-  .pot-list i { display: none; }
+  .pot-list i:not(.pot-stack) { display: none; }
+}
+@container poker (max-width: 670px) and (min-aspect-ratio: 6/5) {
+  .pot-total { font-size: 12px; gap: 3px; }
+  .pot-total span { margin: 0; padding-left: 5px; }
+  .pot-banner { left: calc(100% + 4px); font-size: 11px; padding-inline: .2em; transform-origin: right center; }
 }
 @container poker (max-width: 550px) and (min-aspect-ratio: 6/5) {
   .holdem-seat:not(.own) { width: 24cqw; }

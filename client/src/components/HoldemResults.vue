@@ -33,13 +33,13 @@ const petals = Array.from({ length: 14 }, (_, i) => ({
       <header>
         <h1><Trophy :size="28" class="cup" />{{ isChampion ? '勇夺冠军' : '锦标赛结算' }}</h1>
         <RoomChat :seat="seat" />
-        <button class="icon-btn" aria-label="声音与动画设置" @click="$emit('panel', 'settings')">
+        <button class="icon-btn" aria-label="设置" @click="$emit('panel', 'settings')">
           <Settings :size="18" />
         </button>
       </header>
       <p>德州扑克 · {{ result.length }} 人 · 房间 {{ room.roomId }}{{ room.testing ? ' · 不计入总分' : '' }}</p>
       <ol class="standings">
-        <li v-for="p in result" :key="p.seat" :class="{ self: p.seat === seat }">
+        <li v-for="(p, i) in result" :key="p.seat" :class="{ self: p.seat === seat, middle: i === Math.ceil(result.length / 2) }">
           <b>{{ p.rank }}</b>
           <i class="portrait" :class="'cat-' + p.seat" />
           <strong class="truncate">{{ p.nickname }}{{ p.seat === seat ? '（我）' : '' }}</strong>
@@ -127,7 +127,8 @@ header, h1 { display: flex; align-items: center; gap: 8px; justify-content: cent
 h1 { font: 36px/1.2 var(--brush); }
 h1 svg { color: #ad641e; }
 p { font-size: 13px; color: var(--muted); margin-top: 10px; }
-.standings { margin-block: 18px; }
+.standings { margin-block: 12px; }
+.standings .middle { margin-top: 35px; }
 .standings li:first-child small { font-weight: 750; color: #995112; }
 footer { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; font-size: 15px; }
 footer button { min-height: 40px; }

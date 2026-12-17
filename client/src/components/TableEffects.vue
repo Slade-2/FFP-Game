@@ -4,7 +4,7 @@ import type { TableEffectEvent } from '../experience';
 import { usePreferences } from '../preferences';
 import CardView from './CardView.vue';
 
-const props = defineProps<{ effect: TableEffectEvent | null }>();
+const props = defineProps<{ effect: TableEffectEvent | null; ambient?: boolean }>();
 const { animationsActive } = usePreferences();
 
 const SUIT_SYMBOLS = ['♦', '♣', '♥', '♠'];
@@ -55,7 +55,7 @@ const suitRed = computed(() => props.effect?.suit === 0 || props.effect?.suit ==
 </script>
 
 <template>
-  <div v-if="effect && animationsActive" class="table-fx-layer" aria-hidden="true">
+  <div v-if="effect && animationsActive" class="table-fx-layer" :class="{ ambient }" aria-hidden="true">
     <div
       :key="effect.id"
       class="fx-stage"
@@ -96,7 +96,7 @@ const suitRed = computed(() => props.effect?.suit === 0 || props.effect?.suit ==
         <img src="/mark.svg" alt="" />
       </div>
 
-      <div v-else class="fx-plaque">
+      <div v-else-if="!ambient" class="fx-plaque">
         <span class="fx-shimmer" />
         <img v-if="effect.tier >= 5 || effect.kind === 'champion'" class="fx-crest" src="/mark.svg" alt="" />
         <div v-if="effect.card" class="fx-card-preview">
@@ -138,6 +138,7 @@ const suitRed = computed(() => props.effect?.suit === 0 || props.effect?.suit ==
   display: grid;
   place-items: center;
 }
+.table-fx-layer.ambient { z-index: 0; }
 
 .fx-stage {
   position: relative;
@@ -398,6 +399,15 @@ const suitRed = computed(() => props.effect?.suit === 0 || props.effect?.suit ==
   max-width: 52cqw;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.fx-kind-call .fx-sub {
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-align: center;
+  line-height: 1.4;
 }
 
 .fx-particle {

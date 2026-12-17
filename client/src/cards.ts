@@ -33,8 +33,8 @@ export function selectRange(hand: Card[], initial: Card[], from: number, to: num
 
 export const playNames: Record<string, string> = {
   SINGLE: '单张', PAIR: '对子', TRIPLE: '三张', FOUR: '四张',
-  FULL_HOUSE: '三带二', FOUR_WITH_ONE: '四带一', STRAIGHT: '顺子',
-  FLUSH: '同花', STRAIGHT_FLUSH: '同花顺',
+  FULL_HOUSE: '葫芦', FOUR_WITH_ONE: '炸弹', STRAIGHT: '顺子',
+  FLUSH: '清一色', STRAIGHT_FLUSH: '同花顺',
 };
 
 export function signed(value: number): string {

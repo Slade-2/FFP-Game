@@ -1,4 +1,5 @@
 import type { RoomMode } from '../../server/game';
+import type { ChatMessage } from '../../server/chat';
 import type { TributePlan, TributeState } from '../../server/tribute';
 
 export type GameMode = RoomMode;
@@ -124,6 +125,7 @@ export interface GameState {
 export type Panel = 'leaderboard' | 'records' | 'rules' | 'review' | 'leave' | 'settings';
 
 export type LiveGameEventInput =
+  | { kind: 'chat'; message: ChatMessage }
   | { kind: 'deal' }
   | { kind: 'play'; play: TablePlay }
   | { kind: 'pass'; seat: number }

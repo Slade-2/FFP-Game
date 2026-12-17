@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import { BookOpen, Check, ChevronRight, Hourglass, LockKeyhole, LogOut, Settings } from '@lucide/vue';
+import { Check, ChevronRight, Hourglass, LockKeyhole, LogOut, Settings } from '@lucide/vue';
 import type { TributeState } from '../../../server/tribute';
 import { audioEngine } from '../audio';
 import { cardKey, cardName, sortCards } from '../cards';
@@ -140,8 +140,7 @@ function submit() {
         </template>
       </nav>
       <RoomChat :key="state.stage + mine" :seat="seat" />
-      <button aria-label="声音与动画设置" @click="emit('panel', 'settings')"><Settings :size="19" /></button>
-      <button aria-label="玩法说明" @click="emit('panel', 'rules')"><BookOpen :size="19" /></button>
+      <button aria-label="设置" @click="emit('panel', 'settings')"><Settings :size="19" /></button>
     </header>
 
     <div class="trade-desk">

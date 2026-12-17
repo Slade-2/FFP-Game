@@ -4,7 +4,8 @@ import { ArrowLeftRight, CheckCheck, History, Settings, Trophy } from '@lucide/v
 import { cardKey, modeNames, playNames, signed, sortCards } from '../cards';
 import { classifyGameOutcome } from '../experience';
 import { usePreferences } from '../preferences';
-import type { GameOver, Panel, RematchState, RoomState } from '../types';
+import type { GameOver, GameState, Panel, RematchState, RoomState } from '../types';
+import CalledCard from './CalledCard.vue';
 import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
 import RoomChat from './RoomChat.vue';
@@ -13,6 +14,7 @@ const props = defineProps<{
   room: RoomState;
   seat: number;
   result: GameOver;
+  call: GameState['call'];
   rematch: RematchState | null;
   busy: boolean;
   hasReview: boolean;
@@ -63,16 +65,19 @@ const rows = computed(() => props.result.rankings.map(seat => {
         <div class="title">
           <h1><Trophy class="cup" />{{ result.rankings[0] === seat ? '拿下头游' : '本局结算' }}</h1>
           <RoomChat :seat="seat" />
-          <button class="icon-btn" aria-label="声音与动画设置" @click="$emit('panel', 'settings')">
+          <button class="icon-btn" aria-label="设置" @click="$emit('panel', 'settings')">
             <Settings :size="18" />
           </button>
-          <button v-if="hasReview" class="review-button" @click="$emit('review')">
-            <ArrowLeftRight :size="15" />换牌记录
+          <button v-if="hasReview" class="review-button" aria-label="换牌记录" title="换牌记录" @click="$emit('review')">
+            <ArrowLeftRight :size="15" /><span>换牌记录</span>
           </button>
         </div>
-        <p>{{ modeNames[room.mode] }} · 房间 {{ room.roomId }}
-          <span v-if="room.testing || room.players.some(p => p.isBot)"> · 不计入总分</span>
-        </p>
+        <div>
+          <p>{{ modeNames[room.mode] }} · 房间 {{ room.roomId }}
+            <span v-if="room.testing || room.players.some(p => p.isBot)"> · 不计入总分</span>
+          </p>
+          <CalledCard v-if="call" :call="call" :players="result.totals ?? room.players" />
+        </div>
       </header>
       <ol class="scores">
         <li v-for="(row, i) in rows" :key="row.seat" :class="{ self: row.seat === seat }">
@@ -196,7 +201,10 @@ h1, .title, .identity, .points, .out, .spread { display: flex; align-items: cent
 h1 { font: 44px/1.2 var(--brush); justify-content: center; }
 .cup { width: .8em; height: .8em; color: #ad641e; }
 p { margin-top: 6px; color: var(--muted); font-size: 14px; }
-.scores { margin: 22px 0; }
+.called-card { margin-top: 5px; font-size: 14px; }
+.scores { margin: 12px 0; }
+/* 固定在两行之间留出弹幕位置，消息到达时不移动下方的投票按钮。 */
+.scores li:nth-child(3) { margin-top: 35px; }
 li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 54%) minmax(0, 16%);
@@ -239,7 +247,7 @@ footer .countdown { color: inherit; }
 @container (max-width: 525px) {
   h1 { font-size: 34px; }
   p, .next-round { font-size: 12px; }
-  .scores { margin: 14px 0; }
+  .scores { margin: 8px 0; }
   li { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 56px; padding: 8px 6px; }
   .points { grid-column: 3; grid-row: 1; }
   .card-summary { display: flex; flex-direction: column; grid-column: 1 / -1; grid-row: 2; }
@@ -260,7 +268,6 @@ footer .countdown { color: inherit; }
   .results { padding-block: max(6px, var(--top)) max(12px, var(--bottom)); }
   .paper { padding: 18px; }
   h1 { font-size: 27px; }
-  .scores { margin: 8px 0; }
   li { padding-block: 4px; gap: 3px; min-height: 44px; }
   .spread { --w: min(28px, (100cqw - 24px) / 13); }
   .card-summary small { margin-bottom: 2px; }
@@ -277,11 +284,15 @@ footer .countdown { color: inherit; }
   .spread { --w: min(4dvh, (100cqw - 24px) / 13); }
   .next-round { margin: 0 auto 6px; }
 }
-@media (max-width: 389px) {
+@container (max-width: 395px) {
   .title { gap: 5px; }
+  .title:has(.review-button) h1 { font-size: 27px; }
   .title .chat-toggle, .title .icon-btn { width: 32px; height: 32px; }
   .title .review-button { padding-inline: 7px; font-size: 12px; }
-  .title .review-button svg { display: none; }
+}
+@container (max-width: 314px) {
+  .title .review-button { width: 32px; min-height: 32px; }
+  .title .review-button span { display: none; }
 }
 @media (max-height: 680px) and (orientation: landscape) {
   .results { padding-block: max(6px, var(--top)) max(12px, var(--bottom)); }
@@ -289,6 +300,7 @@ footer .countdown { color: inherit; }
   header { display: flex; gap: 12px; align-items: center; justify-content: center; }
   h1 { font-size: 25px; }
   p, .next-round { font-size: 12px; margin: 0; }
+  .called-card { font-size: 12px; margin-top: 2px; }
   .next-round { margin-bottom: 6px; }
   .scores { margin: 5px 0; }
   li { min-height: clamp(38px, 13dvh, 66px); padding: 2px 6px; grid-template-columns: minmax(0, 1fr) 53% 15%; gap: 5px; }
@@ -304,11 +316,18 @@ footer .countdown { color: inherit; }
   footer { grid-template-columns: 1fr minmax(185px, 40%) 1fr; }
   footer button, footer .primary { grid-area: auto; min-height: 36px; font-size: 14px; }
 }
+@media (max-width: 660px) and (orientation: landscape) {
+  .title { gap: 5px; flex-shrink: 0; }
+  .title h1 { font-size: 22px; }
+  .title .review-button { width: 32px; min-height: 32px; padding: 0; }
+  .title .review-button span { display: none; }
+}
 @media (max-height: 355px) and (orientation: landscape) {
-  .paper { padding-block: 12px 14px; }
-  .review-button { min-height: 30px; }
+  .paper { padding-block: 10px; }
   .title .chat-toggle, .title .icon-btn { width: 31px; height: 31px; }
-  .scores { margin-block: 1px; }
+  .scores { margin-block: 2px; }
+  li { min-height: 35px; }
+  .scores li:nth-child(3) { margin-top: 30px; }
   .next-round { margin-bottom: 3px; }
 }
 </style>

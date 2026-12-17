@@ -156,7 +156,7 @@ input[type=range] { flex: 1; width: 100%; margin: 0; accent-color: #efc675; heig
   .raise-value button, .raise-value input[type=number] { min-height: 33px; height: 33px; }
   .raise-value button { width: 33px; }
 }
-@media (max-width: 554px), (max-aspect-ratio: 4/5) {
+@media (max-width: 554px) and (orientation: portrait), (max-aspect-ratio: 4/5) {
   .raise-controls { grid-template-columns: minmax(0, 1fr); }
   .raise-submit { grid-area: auto; }
 }
