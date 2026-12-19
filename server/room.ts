@@ -8,6 +8,12 @@ import { HoldemTournament, scoreHumans, type TournamentResult } from './holdem';
 import { chooseHoldemMove } from './holdemBot';
 import type { HoldemAction } from './holdemHand';
 import { SEAT_COUNT } from './holdemRules';
+import {
+  FourPlayerReplayRecorder,
+  HoldemReplayRecorder,
+  type ReplaySource,
+  type ReplayStatusPayload,
+} from './replay';
 import { findSmallestWinningPlay, type Card } from './rules';
 import type { TributeAction, TributePlan, TributeState } from './tribute';
 
@@ -116,6 +122,14 @@ export class Room {
   private game: GameEngine | null = null;
   private holdem: HoldemTournament | null = null;
   private holdemFinishedAt = 0;
+  private fourPlayerRecorder: FourPlayerReplayRecorder | null = null;
+  private holdemRecorder: HoldemReplayRecorder | null = null;
+  private lastReplayStatus: {
+    mode: RoomMode;
+    finishedAt: number;
+    replayId: string | null;
+    humanTokens: Set<string>;
+  } | null = null;
   private actionTimer: NodeJS.Timeout | null = null;
   private actionDeadline: Record<string, unknown> | null = null;
   private tableActive = false;
@@ -316,6 +330,9 @@ export class Room {
       this.lastTeamReveal = null;
       this.lastGameOver = null;
       this.game = null;
+      this.fourPlayerRecorder?.release();
+      this.fourPlayerRecorder = null;
+      this.lastReplayStatus = null;
       for (const p of this.members.values()) p.ready = p.isBot;
     }
     const result = this.addMember(socket, watcher.nickname, credential);
@@ -338,7 +355,10 @@ export class Room {
     this.broadcastState();
     socket.emit('chat:history', this.chat.messages);
     if (this.holdem) socket.emit('holdem:state', this.holdem.snapshot(member ? seat : null, Date.now()));
-    if (member?.holdemResult) socket.emit('holdem:over', member.holdemResult, this.holdemFinishedAt);
+    if (member?.holdemResult) {
+      socket.emit('holdem:over', member.holdemResult, this.holdemFinishedAt);
+      this.sendReplayStatusToSocket(socket, member, 'holdem', this.holdemFinishedAt);
+    }
     if (this.game) {
       if (member) socket.emit('game:deal', { cards: this.game.getHand(seat) });
       const tribute = this.game.tribute;
@@ -364,6 +384,9 @@ export class Room {
       if (this.game.phase === 'over' && this.lastGameOver) {
         socket.emit('game:over', this.lastGameOver);
         socket.emit('game:rematch-state', this.rematchState());
+        if (member && typeof this.lastGameOver.finishedAt === 'number') {
+          this.sendReplayStatusToSocket(socket, member, this.mode, this.lastGameOver.finishedAt);
+        }
       }
     }
     if (this.lastTeamReveal?.targetSeat === seat) {
@@ -446,19 +469,19 @@ export class Room {
   }
 
   play(seat: number, cards: Card[]): void {
-    this.requireGame().play(seat, cards);
+    this.withFourPlayerSource('human', seat, () => this.requireGame().play(seat, cards));
   }
 
   call(seat: number, rank: number, suit: number): void {
-    this.requireGame().call(seat, rank, suit);
+    this.withFourPlayerSource('human', seat, () => this.requireGame().call(seat, rank, suit));
   }
 
   exchangeCards(seat: number, stage: TributeAction, cards: Card[]): void {
-    this.requireGame().exchangeCards(seat, stage, cards);
+    this.withFourPlayerSource('human', seat, () => this.requireGame().exchangeCards(seat, stage, cards));
   }
 
   pass(seat: number): void {
-    this.requireGame().pass(seat);
+    this.withFourPlayerSource('human', seat, () => this.requireGame().pass(seat));
   }
 
   setRematchVote(seat: number, vote?: boolean): Record<string, unknown> {
@@ -562,6 +585,11 @@ export class Room {
     this.clearBotTimers();
     this.clearRematchTimer();
     this.botBrains.clear();
+    this.fourPlayerRecorder?.release();
+    this.fourPlayerRecorder = null;
+    this.holdemRecorder?.release();
+    this.holdemRecorder = null;
+    this.lastReplayStatus = null;
   }
 
   private get hostSeat(): number {
@@ -579,15 +607,31 @@ export class Room {
       if (!member.connected) this.members.delete(member.seat);
       delete member.holdemResult;
     }
-    const entrants = online.map(({ seat, nickname }) => ({ seat, nickname })).sort((a, b) => a.seat - b.seat);
-    this.holdem = new HoldemTournament(entrants, Date.now());
+    this.holdemRecorder?.release();
+    this.holdemRecorder = null;
+    this.lastReplayStatus = null;
+    const sorted = online.sort((a, b) => a.seat - b.seat);
+    const entrants = sorted.map(({ seat, nickname }) => ({ seat, nickname }));
+    const humans = sorted.filter(p => !p.isBot);
+    const startedAt = Date.now();
+    if (this.database.isReplayEnabled() && humans.length > 0) {
+      this.holdemRecorder = new HoldemReplayRecorder({
+        roomId: this.id,
+        roomKind: this.kind,
+        scored: this.kind !== 'test' && humans.length >= 2,
+        seats: sorted.map(m => ({ seat: m.seat, nickname: m.nickname, isBot: m.isBot })),
+        humans: humans.map(m => ({ owner: m.token, seat: m.seat })),
+        startedAt,
+      });
+    }
+    this.holdem = new HoldemTournament(entrants, startedAt, this.holdemRecorder?.tournamentObserver());
     this.broadcastState();
     this.updateHoldem();
   }
 
   actHoldem(seat: number, turnId: string, action: HoldemAction, amount?: number) {
     if (!this.holdem) throw new Error('比赛尚未开始');
-    this.holdem.act(seat, turnId, action, amount, Date.now());
+    this.holdem.act(seat, turnId, action, amount, Date.now(), 'human');
     this.updateHoldem();
   }
 
@@ -610,7 +654,7 @@ export class Room {
           const move = chooseHoldemMove(game.snapshot(actor, Date.now()));
           const at = Date.now();
           if (at < game.deadline) {
-            game.act(actor, turnId, move.action, move.amount, at);
+            game.act(actor, turnId, move.action, move.amount, at, 'bot');
             this.updateHoldem();
             return;
           }
@@ -628,23 +672,27 @@ export class Room {
     this.clearActionTimer();
     const result = scoreHumans(order.map(row => this.memberAt(row.seat).isBot ? { ...row, isBot: true } : row));
     const humans = result.filter(p => !p.isBot);
+    let matchId: number | null = null;
     if (this.kind !== 'test' && humans.length >= 2) {
       const scoreChanges = Array<number>(Math.max(...result.map(p => p.seat)) + 1).fill(0);
       for (const row of result) scoreChanges[row.seat] = row.scoreChange;
-      const totals = this.database.recordMatch({
+      const recorded = this.database.recordMatchWithId({
         roomId: this.id, mode: 'holdem', rankings: humans.map(p => p.seat), scoreChanges,
         players: humans.map(({ seat, nickname, rank, humanRank }) => ({
           seat, nickname, rank: humanRank ?? rank, token: this.memberAt(seat).token,
           ...(humanRank !== undefined && rank !== humanRank ? { tableRank: rank } : {}),
         })),
       });
-      for (const [i, row] of humans.entries()) this.memberAt(row.seat).score = totals[i].score;
+      matchId = recorded.matchId;
+      for (const [i, row] of humans.entries()) this.memberAt(row.seat).score = recorded.totals[i].score;
     }
     this.holdem = null;
     for (const member of this.members.values()) member.holdemResult = result;
     this.holdemFinishedAt = Date.now();
+    this.holdemRecorder?.recordTournamentOver(result, this.holdemFinishedAt);
     this.io.to(this.id).emit('holdem:over', result, this.holdemFinishedAt);
     this.broadcastState();
+    this.archiveHoldemReplay(matchId, this.holdemFinishedAt);
   }
 
   private startGame(plan?: TributePlan | null): void {
@@ -652,8 +700,8 @@ export class Room {
       return;
     }
 
-    const players: GamePlayer[] = [...this.members.values()]
-      .sort((a, b) => a.seat - b.seat)
+    const sortedMembers = [...this.members.values()].sort((a, b) => a.seat - b.seat);
+    const players: GamePlayer[] = sortedMembers
       .map((member) => ({ seat: member.seat, nickname: member.nickname }));
 
     this.lastTurn = null;
@@ -661,12 +709,33 @@ export class Room {
     this.lastCallResult = null;
     this.lastTeamReveal = null;
     this.lastGameOver = null;
+    this.lastReplayStatus = null;
     this.tableActive = false;
     this.botBrains.clear();
-    for (const member of this.members.values()) {
+    this.fourPlayerRecorder?.release();
+    this.fourPlayerRecorder = null;
+    for (const member of sortedMembers) {
       if (member.isBot) {
         this.botBrains.set(member.seat, new BotBrain(member.seat, this.mode));
       }
+    }
+    const humans = sortedMembers.filter(m => !m.isBot);
+    if (this.database.isReplayEnabled() && humans.length > 0) {
+      this.fourPlayerRecorder = new FourPlayerReplayRecorder({
+        mode: this.mode,
+        roomId: this.id,
+        roomKind: this.kind,
+        scored: this.kind !== 'test' && humans.length === 4,
+        seats: sortedMembers.map(m => ({
+          seat: m.seat,
+          nickname: m.nickname,
+          isBot: m.isBot,
+          score: m.score,
+        })),
+        humans: humans.map(m => ({ owner: m.token, seat: m.seat })),
+        startedAt: Date.now(),
+        getNicknames: () => [0, 1, 2, 3].map(s => this.members.get(s)?.nickname ?? `座位${s + 1}`),
+      });
     }
     this.game = new GameEngine(players, this.mode, {
       emit: (event, payload, seat) => {
@@ -688,16 +757,23 @@ export class Room {
     payload: Record<string, unknown>,
     seat?: number,
   ): void {
+    if (this.game && this.fourPlayerRecorder) {
+      this.fourPlayerRecorder.onEngineEvent(this.game, event, payload, seat);
+    }
     if (event === 'game:over') {
       this.clearActionTimer();
       this.lastTurnControl = null;
       this.clearBotTimers();
-      this.applyScores(payload.scoreChanges as number[], payload);
+      const matchId = this.applyScores(payload.scoreChanges as number[], payload);
       payload.finishedAt = Date.now();
       this.lastGameOver = payload;
+      this.fourPlayerRecorder?.recordOver(payload);
       this.botBrains.clear();
       this.broadcastState();
       this.scheduleBotRematchVotes();
+      this.io.to(this.id).emit(event, payload);
+      this.archiveFourPlayerReplay(matchId, payload.finishedAt as number);
+      return;
     } else if (event === 'game:tribute') {
       const tribute = this.requireGame().tribute!;
       this.io.to(this.id).except(this.id + ':watch').emit(event, payload);
@@ -799,7 +875,7 @@ export class Room {
       const game = this.requireGame();
       this.actionTimer = setTimeout(() => {
         if (game !== this.game || game.phase !== 'tribute') return;
-        game.advanceTribute();
+        this.withFourPlayerSource('system', undefined, () => game.advanceTribute());
         if (stage === 'done') this.broadcastState();
       }, stage === 'give' ? 2200 : 3600);
       return;
@@ -809,7 +885,9 @@ export class Room {
         const bot = this.memberAt(seat).isBot;
         const delay = bot ? this.botDelay() : this.options.playTimeoutMs;
         if (!bot && delay <= 0) continue;
-        const timer = setTimeout(() => this.game?.autoExchange(seat), delay);
+        const timer = setTimeout(() => {
+          this.withFourPlayerSource(bot ? 'bot' : 'timeout', seat, () => this.game?.autoExchange(seat));
+        }, delay);
         this.tributeTimers.set(seat, { timer, stage, expiresAt: Date.now() + delay });
       }
       this.sendTributeDeadline(seat);
@@ -841,7 +919,7 @@ export class Room {
         return;
       }
       const call = randomCall();
-      this.game.call(seat, call.r, call.s);
+      this.withFourPlayerSource('timeout', seat, () => this.game!.call(seat, call.r, call.s));
     }, this.options.callTimeoutMs);
   }
 
@@ -854,7 +932,7 @@ export class Room {
       }
       const brain = this.botBrains.get(seat);
       const call = brain ? brain.chooseCall(this.game.getHand(seat)) : randomCall();
-      this.game.call(seat, call.r, call.s);
+      this.withFourPlayerSource('bot', seat, () => this.game!.call(seat, call.r, call.s));
     }, this.botDelay()));
   }
 
@@ -877,9 +955,9 @@ export class Room {
           : brain.chooseLead(hand, cardCounts))
         : findSmallestWinningPlay(hand, table, game.isFirstPlay && table === null);
       if (cards) {
-        game.play(seat, cards);
+        this.withFourPlayerSource('bot', seat, () => game.play(seat, cards));
       } else if (game.currentTable) {
-        game.pass(seat);
+        this.withFourPlayerSource('bot', seat, () => game.pass(seat));
       }
     }, this.botDelay()));
   }
@@ -924,12 +1002,12 @@ export class Room {
         ? hand.find((item) => item.r === 0 && item.s === 0)
         : hand[0];
       if (card) {
-        this.game.play(seat, [card]);
+        this.withFourPlayerSource('timeout', seat, () => this.game!.play(seat, [card]));
       }
       return;
     }
 
-    this.game.pass(seat);
+    this.withFourPlayerSource('timeout', seat, () => this.game!.pass(seat));
   }
 
   private scheduleBotRematchVotes(): void {
@@ -1023,7 +1101,7 @@ export class Room {
     this.botTimers.clear();
   }
 
-  private applyScores(changes: number[], payload: Record<string, unknown>): void {
+  private applyScores(changes: number[], payload: Record<string, unknown>): number | null {
     const players = [...this.members.values()].sort((a, b) => a.seat - b.seat);
     if (this.kind === 'test' || players.some((member) => member.isBot)) {
       payload.totals = players.map((member) => ({
@@ -1031,10 +1109,10 @@ export class Room {
         nickname: member.nickname,
         score: member.score,
       }));
-      return;
+      return null;
     }
 
-    const totals = this.database.recordMatch({
+    const { matchId, totals } = this.database.recordMatchWithId({
       roomId: this.id,
       mode: this.mode,
       rankings: (payload.rankings as number[]).slice(0, payload.rankedCount as number),
@@ -1054,6 +1132,91 @@ export class Room {
       nickname: member.nickname,
       score: member.score,
     }));
+    return matchId;
+  }
+
+  private withFourPlayerSource<T>(source: ReplaySource, seat: number | undefined, fn: () => T): T {
+    return this.fourPlayerRecorder ? this.fourPlayerRecorder.withSource(source, seat, fn) : fn();
+  }
+
+  private archiveFourPlayerReplay(matchId: number | null, finishedAt: number): void {
+    const recorder = this.fourPlayerRecorder;
+    this.fourPlayerRecorder = null;
+    if (!recorder) return;
+    this.archiveRecorder(recorder, matchId, this.mode, finishedAt);
+  }
+
+  private archiveHoldemReplay(matchId: number | null, finishedAt: number): void {
+    const recorder = this.holdemRecorder;
+    this.holdemRecorder = null;
+    if (!recorder) return;
+    this.archiveRecorder(recorder, matchId, 'holdem', finishedAt);
+  }
+
+  private archiveRecorder(
+    recorder: FourPlayerReplayRecorder | HoldemReplayRecorder,
+    matchId: number | null,
+    mode: RoomMode,
+    finishedAt: number,
+  ): void {
+    const startedAt = Date.now();
+    const humanTokens = new Set(recorder.humans.map(h => h.owner));
+    let replayId: string | null = null;
+    let reason: string | null = recorder.abortReason;
+    let totalBytes = 0;
+    const frameCount = recorder.frameCount;
+    try {
+      const sealed = recorder.seal(matchId);
+      if (!sealed) {
+        reason = reason ?? recorder.abortReason ?? 'seal-failed';
+      } else {
+        totalBytes = sealed.totalBytes;
+        const result = this.database.archiveReplay(sealed);
+        if (result.ok) {
+          replayId = result.replayId;
+        } else {
+          reason = result.reason;
+        }
+      }
+    } catch {
+      reason = 'unexpected-archive-error';
+    } finally {
+      recorder.release();
+    }
+
+    if (!replayId) {
+      const elapsedMs = Date.now() - startedAt;
+      console.warn(
+        `[replay] archive skipped mode=${mode} reason=${reason ?? 'unknown'} frames=${frameCount} bytes=${totalBytes} ms=${elapsedMs}`,
+      );
+    }
+
+    this.lastReplayStatus = { mode, finishedAt, replayId, humanTokens };
+    const statusPayload: ReplayStatusPayload = { mode, finishedAt, replayId };
+    for (const member of this.members.values()) {
+      if (member.isBot || !member.connected || !member.socketId) continue;
+      if (!humanTokens.has(member.token)) continue;
+      this.io.to(member.socketId).emit('replay:status', statusPayload);
+    }
+  }
+
+  private sendReplayStatusToSocket(
+    socket: Socket,
+    member: RoomMember,
+    mode: RoomMode,
+    finishedAt: number,
+  ): void {
+    if (member.isBot || !this.lastReplayStatus) return;
+    if (this.lastReplayStatus.mode !== mode || this.lastReplayStatus.finishedAt !== finishedAt) return;
+    if (!this.lastReplayStatus.humanTokens.has(member.token)) return;
+    const candidateId = this.lastReplayStatus.replayId;
+    const allowed = candidateId !== null && this.database.hasReplayAccess(member.token, candidateId);
+    const payload: ReplayStatusPayload = {
+      mode,
+      finishedAt,
+      replayId: allowed ? candidateId : null,
+    };
+    socket.emit('replay:status', payload);
   }
 
   private broadcastState(): void {

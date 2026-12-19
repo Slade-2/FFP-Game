@@ -21,7 +21,8 @@ const props = defineProps<{
   state: TributeState;
   deadline: number | null;
   busy: boolean;
-  freshStamp: number;
+  freshStamp?: number;
+  readonly?: boolean;
 }>();
 const emit = defineEmits<{
   act: [event: string, data: object];
@@ -75,7 +76,7 @@ const status = computed(() => {
   return mine.value ? '轮到你' + chooseLabel.value : '等待' + name(actors[0]) + chooseLabel.value;
 });
 const pending = computed(() => props.state.winners.filter(seat =>
-  !(returning.value && seat === props.seat) && !props.state.returns.some(item => item.from === seat),
+  !(!props.readonly && returning.value && seat === props.seat) && !props.state.returns.some(item => item.from === seat),
 ));
 
 watch([() => props.state.stage, mine], () => { selected.value = []; });
@@ -83,6 +84,7 @@ watch(animationsActive, active => {
   if (!active) showEffect(null);
 });
 watch(() => props.state, (next, prev) => {
+  if (props.readonly) return;
   const events = diffTributeState(prev, next, props.seat, false);
   for (const evt of events) {
     if (evt.type === 'give') {
@@ -100,7 +102,8 @@ watch(() => props.state, (next, prev) => {
 });
 
 onMounted(() => {
-  if (Date.now() - props.freshStamp < 1200 && props.state.stage === 'give') {
+  if (props.readonly) return;
+  if (props.freshStamp && Date.now() - props.freshStamp < 1200 && props.state.stage === 'give') {
     showEffect(createBannerEffect('tribute', '贡牌开始', { subtitle: '交出最大手牌' }));
   }
 });
@@ -130,8 +133,8 @@ function submit() {
 </script>
 
 <template>
-  <main class="exchange" :class="{ opening: state.stage === 'give', paired: state.winners.length === 2 }">
-    <header class="game-header">
+  <main class="exchange" :class="{ readonly, opening: !readonly && state.stage === 'give', paired: state.winners.length === 2 }">
+    <header v-if="!readonly" class="game-header">
       <button aria-label="离开牌局" @click="emit('panel', 'leave')"><LogOut :size="19" /></button>
       <span class="room-code">{{ seat < 0 ? '观战' : '房间' }} {{ room.roomId }}</span>
       <nav class="stage-nav" aria-label="换牌进度">
@@ -143,8 +146,14 @@ function submit() {
       <RoomChat :key="state.stage + mine" :seat="seat" />
       <button aria-label="设置" @click="emit('panel', 'settings')"><Settings :size="19" /></button>
     </header>
+    <nav v-else class="stage-nav readonly-stage-nav" aria-label="换牌进度">
+      <template v-for="(item, i) in steps" :key="item.stage">
+        <ChevronRight v-if="i" :size="15" />
+        <b :aria-current="i === step ? 'step' : undefined" :class="{ completed: i < step }">{{ item.label }}</b>
+      </template>
+    </nav>
 
-    <section v-if="seat < 0" class="watch-exchange paper">
+    <section v-if="!readonly && seat < 0" class="watch-exchange paper">
       <h2>换牌中</h2>
       <div v-for="player in room.players" :key="player.seat">
         <PlayerAvatar :seat="player.seat" :viewer="seat" :name="player.nickname" />
@@ -176,16 +185,17 @@ function submit() {
           <span v-else>{{ state.giveCount === 2 ? '双贡' : '单贡' }} · 从大到小轮流发</span>
         </header>
         <TransferList
-          :transfers="state.gifts" :players="room.players" :seat="seat" :busy="busy" interactive
-          :choosing="mine && state.stage === 'take'" :selected="state.stage === 'take' ? selected[0] : undefined"
+          :transfers="state.gifts" :players="room.players" :seat="seat" :busy="busy"
+          :interactive="!readonly" :readonly="readonly"
+          :choosing="!readonly && mine && state.stage === 'take'" :selected="!readonly && state.stage === 'take' ? selected[0] : undefined"
           @choose="select"
         />
       </section>
-      <section class="ledger paper" :data-chat-avoid="mine && state.stage === 'pick' ? '' : undefined" :class="{ active: ['return', 'pick'].includes(state.stage) }">
+      <section class="ledger paper" :data-chat-avoid="!readonly && mine && state.stage === 'pick' ? '' : undefined" :class="{ active: ['return', 'pick'].includes(state.stage) }">
         <header>
           <h2>还贡</h2>
           <span v-if="state.losers.length === 1" class="loser-target">
-            <PlayerAvatar :seat="state.losers[0]" :viewer="seat" :name="name(state.losers[0]) ?? ''" />
+            <PlayerAvatar :seat="state.losers[0]" :viewer="seat" :name="name(state.losers[0]) ?? ''" :readonly="readonly" />
             <span class="truncate">{{ name(state.losers[0]) }} 收齐 6 张</span>
           </span>
           <span v-else class="sequence">
@@ -197,19 +207,20 @@ function submit() {
           </span>
         </header>
         <TransferList
-          :transfers="state.returns" :players="room.players" :seat="seat" :busy="busy" interactive
-          :choosing="mine && state.stage === 'pick'" :selected="state.stage === 'pick' ? selected[0] : undefined"
+          :transfers="state.returns" :players="room.players" :seat="seat" :busy="busy"
+          :interactive="!readonly" :readonly="readonly"
+          :choosing="!readonly && mine && state.stage === 'pick'" :selected="!readonly && state.stage === 'pick' ? selected[0] : undefined"
           @choose="select"
         />
         <div v-if="state.returns.length < state.gifts.length" class="pending-returns">
-          <div v-if="returning" class="preview" aria-label="待确认的还贡牌">
+          <div v-if="!readonly && returning" class="preview" aria-label="待确认的还贡牌">
             <template v-for="(_, i) in required" :key="i">
               <CardView v-if="preview[i]" class="compact" :card="preview[i]" />
               <span v-else aria-hidden="true">+</span>
             </template>
           </div>
           <div v-for="s in pending" :key="s" class="pending-player">
-            <PlayerAvatar :seat="s" :viewer="seat" :name="name(s) ?? ''" />
+            <PlayerAvatar :seat="s" :viewer="seat" :name="name(s) ?? ''" :readonly="readonly" />
             <strong class="truncate">{{ name(s) }}</strong>
             <Hourglass :size="14" />待还 {{ state.returnCount }} 张
           </div>
@@ -217,7 +228,7 @@ function submit() {
       </section>
     </div>
 
-    <div class="trade-dock" data-chat-stop>
+    <div v-if="!readonly" class="trade-dock" data-chat-stop>
       <div class="trade-action">
         <div class="trade-prompt" role="status">
           <Check v-if="state.stage === 'done'" :size="19" />
@@ -242,7 +253,7 @@ function submit() {
         </button>
       </section>
     </div>
-    <TableEffects :effect="activeEffect" />
+    <TableEffects v-if="!readonly" :effect="activeEffect" />
   </main>
 </template>
 

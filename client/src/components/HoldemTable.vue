@@ -17,7 +17,7 @@ import RoomChat from './RoomChat.vue';
 import PlayerAvatar from './PlayerAvatar.vue';
 import TableEffects from './TableEffects.vue';
 
-const props = defineProps<{ state: HoldemState; room: RoomState; seat: number; busy: boolean; live: boolean }>();
+const props = defineProps<{ state: HoldemState; room: RoomState; seat: number; busy: boolean; live: boolean; readonly?: boolean }>();
 const emit = defineEmits<{
   act: [event: string, data: object]; panel: [name: Panel]; notify: [message: string];
 }>();
@@ -120,6 +120,7 @@ const seats = computed(() => {
 });
 
 function handleHoldemDiff(prev: HoldemState | null, next: HoldemState) {
+  if (props.readonly) return;
   if (!props.live || prev?.handNumber !== next.handNumber) {
     clearChips();
     window.clearTimeout(outcomeTimer);
@@ -240,13 +241,13 @@ function handleHoldemDiff(prev: HoldemState | null, next: HoldemState) {
 }
 
 const now = ref(Date.now());
-const timer = window.setInterval(() => { now.value = Date.now(); }, 500);
+const timer = props.readonly ? 0 : window.setInterval(() => { now.value = Date.now(); }, 500);
 onMounted(() => {
-  handleHoldemDiff(null, props.state);
+  if (!props.readonly) handleHoldemDiff(null, props.state);
 });
 onBeforeUnmount(() => {
   clearChips();
-  window.clearInterval(timer);
+  if (timer) window.clearInterval(timer);
   window.clearTimeout(effectTimer);
   window.clearTimeout(shakeTimer);
   window.clearTimeout(potTimer);
@@ -270,16 +271,16 @@ watch(animationsActive, active => {
   }
 });
 watch(() => props.state, (next, prev) => {
-  handleHoldemDiff(prev, next);
+  if (!props.readonly) handleHoldemDiff(prev, next);
 }, { flush: 'post' });
 watch(() => mine.value?.rank, rank => {
-  if (rank && rank > 1) emit('notify', '你已淘汰 · ' + (tied(rank) ? '并列' : '') + '第 ' + rank + ' 名');
+  if (!props.readonly && rank && rank > 1) emit('notify', '你已淘汰 · ' + (tied(rank) ? '并列' : '') + '第 ' + rank + ' 名');
 });
 </script>
 
 <template>
-  <main class="holdem-table">
-    <header class="holdem-header">
+  <main class="holdem-table" :class="{ readonly }">
+    <header v-if="!readonly" class="holdem-header">
       <button aria-label="离开牌局" @click="emit('panel', 'leave')"><LogOut :size="19" /></button>
       <strong>德州</strong>
       <span class="room-code">{{ seat < 0 ? '观战' : room.testing ? '测试' : '房间' }} {{ room.roomId }}</span>
@@ -296,7 +297,7 @@ watch(() => mine.value?.rank, rank => {
 
     <section class="holdem-arena" aria-label="德州牌桌">
       <div class="felt" :class="{ shake: feltShake }" aria-hidden="true" />
-      <div ref="chipLayer" class="chip-layer" aria-hidden="true" />
+      <div v-if="!readonly" ref="chipLayer" class="chip-layer" aria-hidden="true" />
       <section class="board" :class="{ settled: state.result }" aria-label="公共牌和底池">
         <div class="pot-total" :class="{ bump: potBump }">
           <i v-if="state.pots.length === 1" class="pot-stack poker-chip" data-chip-pot="0" :style="{ '--count': chipCount(pot, state.big) }" aria-hidden="true" />
@@ -338,18 +339,18 @@ watch(() => mine.value?.rank, rank => {
         :data-chat-stop="p.own ? '' : undefined"
         :data-chip-seat="p.seat"
       >
-        <component v-if="p.cards.length" :is="p.own ? 'div' : 'button'" :data-avatar="p.own ? undefined : p.seat" data-no-tap-sfx
-          :key="dealKey + '-' + p.cards.length" class="hole-pair" :aria-label="p.own ? '我的底牌' : p.member.nickname + '的底牌，点击互动'">
+        <component v-if="p.cards.length" :is="readonly || p.own ? 'div' : 'button'" :data-avatar="readonly || p.own ? undefined : p.seat" :data-no-tap-sfx="readonly ? undefined : ''"
+          :key="readonly ? 'ro-' + p.seat : dealKey + '-' + p.cards.length" class="hole-pair" :aria-label="p.own ? '我的底牌' : p.member.nickname + (readonly ? '的底牌' : '的底牌，点击互动')">
           <CardView v-for="(card, ci) in p.cards" :key="cardKey(card)" :card="card" :class="{ compact: !p.own }" :style="{ '--ci': ci }" />
         </component>
-        <PlayerAvatar v-else :seat="p.seat" :viewer="seat" :name="p.member.nickname" />
+        <PlayerAvatar v-else :seat="p.seat" :viewer="seat" :name="p.member.nickname" :readonly="readonly" />
         <div class="seat-lines">
           <div class="seat-name">
-            <PlayerAvatar v-if="p.own && p.cards.length" :seat="p.seat" :viewer="seat" :name="p.member.nickname" class="own-mini" />
+            <PlayerAvatar v-if="p.own && p.cards.length" :seat="p.seat" :viewer="seat" :name="p.member.nickname" :readonly="readonly" class="own-mini" />
             <span v-if="p.member.isBot" class="bot-tag" aria-label="机器人"><Bot :size="12" aria-hidden="true" />AI</span>
             <span class="truncate" :title="p.member.nickname">{{ p.member.nickname }}</span>
             <WifiOff v-if="!p.member.connected" aria-label="离线" :size="13" />
-            <Countdown v-if="p.active" :deadline="state.deadline" />
+            <Countdown v-if="!readonly && p.active" :deadline="state.deadline" />
           </div>
           <div class="stack">
             <span v-if="p.marker" class="marker" :class="{ dealer: p.seat === state.button, inline: p.cards.length }">{{ p.marker }}</span>
@@ -359,22 +360,22 @@ watch(() => mine.value?.rank, rank => {
           <span class="seat-status">{{ p.status }}</span>
         </div>
       </article>
-      <TableEffects :effect="activeEffect" ambient />
+      <TableEffects v-if="!readonly" :effect="activeEffect" ambient />
     </section>
 
-    <div class="holdem-dock" data-chat-stop>
+    <div v-if="!readonly || state.result" class="holdem-dock" data-chat-stop>
       <section v-if="state.result" class="hand-result" role="status">
         <header>
           <Trophy :size="17" />
           <strong>{{ state.result.showdown ? '摊牌结果' : '其余玩家弃牌' }}</strong>
           <span v-if="mine?.rank && mine.rank > 1">已淘汰 · 第 {{ mine.rank }} 名</span>
           <button
-            v-else-if="seat < 0" type="button" class="spectator-avatar compact" data-spectator data-self-avatar data-no-tap-sfx
+            v-else-if="!readonly && seat < 0" type="button" class="spectator-avatar compact" data-spectator data-self-avatar data-no-tap-sfx
             aria-label="观战发送全屏表情" title="点击发送全屏表情"
           >
             <i class="portrait cat-spectator" aria-hidden="true" /><span>表情</span>
           </button>
-          <span>{{ last ? '比赛结算' : '下一手' }} <Countdown :deadline="state.deadline" /></span>
+          <span v-if="!readonly">{{ last ? '比赛结算' : '下一手' }} <Countdown :deadline="state.deadline" /></span>
         </header>
         <div class="award-list">
           <div v-for="(award, i) in state.result.awards" :key="i" class="award">
@@ -390,7 +391,7 @@ watch(() => mine.value?.rank, rank => {
           </div>
         </div>
       </section>
-      <div v-else-if="seat < 0" class="spectator-bar watch-status" data-spectator>
+      <div v-else-if="!readonly && seat < 0" class="spectator-bar watch-status" data-spectator>
         <button
           type="button" class="spectator-avatar" data-self-avatar data-no-tap-sfx
           aria-label="观战发送全屏表情" title="点击发送全屏表情"
@@ -400,7 +401,7 @@ watch(() => mine.value?.rank, rank => {
         <span>观战中 · {{ name(state.actor!) }} 正在行动</span>
       </div>
       <HoldemControls
-        v-else :seat="seat" :state="state" :pot="pot" :busy="busy"
+        v-else-if="!readonly" :seat="seat" :state="state" :pot="pot" :busy="busy"
         @act="(event, data) => emit('act', event, data)" @notify="emit('notify', $event)"
       />
     </div>

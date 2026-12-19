@@ -178,6 +178,19 @@ export class GameEngine {
     return this.hands.map((hand) => hand.length);
   }
 
+  getTableActions(): Array<TableAction | null> {
+    return this.tableActions.map((action) => (
+      action
+        ? {
+          seat: action.seat,
+          kind: action.kind,
+          cards: action.cards.map((card) => ({ ...card })),
+          type: action.type,
+        }
+        : null
+    ));
+  }
+
   canRespond(seat: number): boolean {
     this.assertCanAct(seat);
     if (!this.currentTable) {

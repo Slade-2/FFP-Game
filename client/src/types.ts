@@ -2,6 +2,36 @@ import type { RoomMode } from '../../server/game';
 import type { ChatMessage } from '../../server/chat';
 import type { EmoteEvent, Interaction } from '../../server/room';
 import type { TributePlan, TributeState } from '../../server/tribute';
+export type {
+  FourPlayerActionKind,
+  FourPlayerActionParams,
+  FourPlayerReplayFrame,
+  FourPlayerReplayResult,
+  HoldemActionKind,
+  HoldemActionParams,
+  HoldemReplayAward,
+  HoldemReplayFrame,
+  HoldemReplayHandResult,
+  HoldemReplayPlayer,
+  HoldemStreet,
+  ReplayCallInfo,
+  ReplayCatalog,
+  ReplayChunkIndex,
+  ReplayChunkPayload,
+  ReplayDetailPayload,
+  ReplayFrame,
+  ReplayListItem,
+  ReplayMeta,
+  ReplayNode,
+  ReplayNodeKind,
+  ReplaySeatInfo,
+  ReplaySource,
+  ReplayStatusPayload,
+  ReplayTableAction,
+  ReplayTablePlay,
+  ReplayTransfer,
+  ReplayTributeState,
+} from '../../server/replay';
 
 export type GameMode = RoomMode;
 

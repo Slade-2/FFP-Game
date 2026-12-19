@@ -7,7 +7,7 @@ import {
   classifyGameOutcome, createBannerEffect, createBigPlayEffect, getPlayEffect, type TableEffectEvent,
 } from '../experience';
 import { usePreferences } from '../preferences';
-import type { Card, GameState, LiveGameEvent, Panel, RoomState } from '../types';
+import type { Card, GameState, LiveGameEvent, Panel, RoomState, TablePlay } from '../types';
 import CardView from './CardView.vue';
 import CalledCard from './CalledCard.vue';
 import PlayerSeat from './PlayerSeat.vue';
@@ -21,8 +21,10 @@ const props = defineProps<{
   game: GameState;
   seat: number;
   busy: boolean;
-  dealStamp: number;
-  subscribeLive: (listener: (event: LiveGameEvent) => void) => () => void;
+  dealStamp?: number;
+  subscribeLive?: (listener: (event: LiveGameEvent) => void) => () => void;
+  readonly?: boolean;
+  finalPlay?: TablePlay | null;
 }>();
 const emit = defineEmits<{
   act: [event: string, data?: object];
@@ -64,9 +66,9 @@ function showEffect(fx: TableEffectEvent | null) {
 }
 
 const selected = shallowRef<Card[]>([]);
-const last = computed(() => props.game.result?.lastPlay);
-const mine = computed(() => !props.game.result && props.game.turn?.seat === props.seat);
-const locked = computed(() => Boolean(props.game.result || props.busy || props.game.calling
+const last = computed(() => props.finalPlay ?? props.game.result?.lastPlay);
+const mine = computed(() => !props.readonly && !props.game.result && props.game.turn?.seat === props.seat);
+const locked = computed(() => Boolean(props.readonly || props.game.result || props.busy || props.game.calling
   || (mine.value && props.game.canRespond === false)));
 const canPass = computed(() => mine.value && props.game.turn?.table);
 const sideOf = (seat: number) => ['bottom', 'right', 'top', 'left'][(seat - Math.max(0, props.seat) + 4) % 4];
@@ -171,7 +173,8 @@ watch([() => props.game.hand, () => props.game.canRespond === false, last], ([ha
 
 let unsubscribeLive: (() => void) | null = null;
 onMounted(() => {
-  if (Date.now() - props.dealStamp < 1200 && !props.game.calling && !props.game.result) {
+  if (props.readonly || !props.subscribeLive) return;
+  if (props.dealStamp && Date.now() - props.dealStamp < 1200 && !props.game.calling && !props.game.result) {
     showEffect(createBannerEffect('deal', ''));
   }
   unsubscribeLive = props.subscribeLive(event => {
@@ -232,8 +235,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main class="game-screen">
-    <header class="game-header">
+  <main class="game-screen" :class="{ readonly }">
+    <header v-if="!readonly" class="game-header">
       <button aria-label="离开牌局" @click="emit('panel', 'leave')"><LogOut :size="20" /></button>
       <strong :aria-label="modeNames[room.mode]">{{ room.mode === 'dahua' ? '打花' : '打朋友' }}</strong>
       <button v-if="game.tribute?.stage === 'done' && seat >= 0" class="review-button" @click="emit('panel', 'review')">
@@ -250,7 +253,7 @@ onUnmounted(() => {
         <div class="felt" :class="{ shake: feltShake }" aria-hidden="true"></div>
         <template v-for="{ player, side, count, rank, action } in players" :key="player.seat">
           <PlayerSeat
-            :class="side" :player="player" :count="count" :rank="rank" :own-seat="seat"
+            :class="side" :player="player" :count="count" :rank="rank" :own-seat="seat" :readonly="readonly"
             :team="game.team" :current="(last?.seat ?? game.turn?.seat) === player.seat"
           />
           <div
@@ -283,62 +286,66 @@ onUnmounted(() => {
         <div v-else class="crest" aria-hidden="true">
           <img src="/mark.svg" alt="" /><span>{{ room.mode === 'dahua' ? '打花' : '打朋友' }}</span>
         </div>
-        <TableEffects :effect="activeEffect" />
+        <TableEffects v-if="!readonly" :effect="activeEffect" />
       </section>
-      <section v-if="last" class="controls" data-chat-stop>
-        <button class="settle" @click="emit('settle')">查看结算<ChevronRight :size="17" /></button>
-      </section>
-      <section v-else class="controls" data-chat-stop :class="{ active: mine }">
-        <div class="turn-note" role="status">
-          <Timer v-if="mine" :size="17" />
-          <span class="truncate">{{ status }}</span>
-          <Countdown v-if="game.deadline && mine" :deadline="game.deadline" />
-        </div>
-        <div v-if="mine && game.canRespond !== null" class="action-row">
-          <button v-if="canPass" class="pass" data-no-tap-sfx :disabled="busy" @click="emit('act', 'game:pass')">
-            {{ game.canRespond ? '不出' : '要不起' }}
+      <template v-if="!readonly">
+        <section v-if="last" class="controls" data-chat-stop>
+          <button class="settle" @click="emit('settle')">查看结算<ChevronRight :size="17" /></button>
+        </section>
+        <section v-else class="controls" data-chat-stop :class="{ active: mine }">
+          <div class="turn-note" role="status">
+            <Timer v-if="mine" :size="17" />
+            <span class="truncate">{{ status }}</span>
+            <Countdown v-if="game.deadline && mine" :deadline="game.deadline" />
+          </div>
+          <div v-if="mine && game.canRespond !== null" class="action-row">
+            <button v-if="canPass" class="pass" data-no-tap-sfx :disabled="busy" @click="emit('act', 'game:pass')">
+              {{ game.canRespond ? '不出' : '要不起' }}
+            </button>
+            <button
+              v-if="game.canRespond" class="primary play" data-no-tap-sfx :disabled="busy || !selected.length"
+              @click="emit('act', 'game:play', { cards: selected })"
+            >出牌</button>
+          </div>
+          <button v-if="selected.length" class="clear" aria-label="取消选牌" @click="selected = []">
+            <RotateCcw :size="16" /><span>重选</span>
           </button>
-          <button
-            v-if="game.canRespond" class="primary play" data-no-tap-sfx :disabled="busy || !selected.length"
-            @click="emit('act', 'game:play', { cards: selected })"
-          >出牌</button>
-        </div>
-        <button v-if="selected.length" class="clear" aria-label="取消选牌" @click="selected = []">
-          <RotateCcw :size="16" /><span>重选</span>
-        </button>
-      </section>
-      <CallPanel
-        v-if="game.calling" data-chat-avoid :hand="game.hand" :deadline="game.deadline" :busy="busy"
-        @call="emit('act', 'game:call', $event)"
-      />
+        </section>
+        <CallPanel
+          v-if="game.calling" data-chat-avoid :hand="game.hand" :deadline="game.deadline" :busy="busy"
+          @call="emit('act', 'game:call', $event)"
+        />
+      </template>
     </div>
-    <section v-if="seat < 0" class="hand-zone">
-      <div class="spectator-bar" data-spectator>
-        <button
-          type="button" class="spectator-avatar" data-self-avatar data-no-tap-sfx
-          aria-label="观战发送全屏表情" title="点击发送全屏表情"
+    <template v-if="!readonly">
+      <section v-if="seat < 0" class="hand-zone">
+        <div class="spectator-bar" data-spectator>
+          <button
+            type="button" class="spectator-avatar" data-self-avatar data-no-tap-sfx
+            aria-label="观战发送全屏表情" title="点击发送全屏表情"
+          >
+            <i class="portrait cat-spectator" aria-hidden="true" /><span>表情</span>
+          </button>
+          <p>观战中 · 只显示公开牌面</p>
+        </div>
+      </section>
+      <section v-else class="hand-zone" aria-label="我的手牌">
+        <div
+          v-if="game.hand.length" :key="dealStamp" class="hand" @contextmenu.prevent
+          @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="cancelDrag" @lostpointercapture="cancelDrag"
         >
-          <i class="portrait cat-spectator" aria-hidden="true" /><span>表情</span>
-        </button>
-        <p>观战中 · 只显示公开牌面</p>
-      </div>
-    </section>
-    <section v-else class="hand-zone" aria-label="我的手牌">
-      <div
-        v-if="game.hand.length" :key="dealStamp" class="hand" @contextmenu.prevent
-        @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="cancelDrag" @lostpointercapture="cancelDrag"
-      >
-        <button
-          v-for="(card, i) in game.hand" :key="cardKey(card)" class="hand-card" data-no-tap-sfx
-          :aria-label="cardName(card)" :aria-pressed="selected.includes(card)" :style="{ '--i': i }"
-          :data-card-key="card.r + ':' + card.s"
-          :disabled="locked" @pointerdown="startDrag($event, i)" @click="toggleCard($event, i)"
-        >
-          <CardView :card="card" />
-        </button>
-      </div>
-      <p v-else>你已出完 · 第 {{ game.rankings.indexOf(seat) + 1 }} 名</p>
-    </section>
+          <button
+            v-for="(card, i) in game.hand" :key="cardKey(card)" class="hand-card" data-no-tap-sfx
+            :aria-label="cardName(card)" :aria-pressed="selected.includes(card)" :style="{ '--i': i }"
+            :data-card-key="card.r + ':' + card.s"
+            :disabled="locked" @pointerdown="startDrag($event, i)" @click="toggleCard($event, i)"
+          >
+            <CardView :card="card" />
+          </button>
+        </div>
+        <p v-else>你已出完 · 第 {{ game.rankings.indexOf(seat) + 1 }} 名</p>
+      </section>
+    </template>
   </main>
 </template>
 <style src="../table.css"></style>

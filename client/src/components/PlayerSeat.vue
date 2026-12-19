@@ -11,6 +11,7 @@ const props = defineProps<{
   rank: number;
   team: Team | null;
   ownSeat: number;
+  readonly?: boolean;
 }>();
 const role = computed(() => {
   const team = props.team;
@@ -24,7 +25,7 @@ const role = computed(() => {
 <template>
   <div class="player-seat" :class="{ current, offline: !player.connected }">
     <div class="headshot">
-      <PlayerAvatar :seat="player.seat" :viewer="ownSeat" :name="player.nickname" />
+      <PlayerAvatar :seat="player.seat" :viewer="ownSeat" :name="player.nickname" :readonly="readonly" />
       <b v-if="role" class="team" :class="{ enemy: role === '敌' }">{{ role }}</b>
       <WifiOff v-if="!player.connected" aria-label="离线" :size="18" />
     </div>

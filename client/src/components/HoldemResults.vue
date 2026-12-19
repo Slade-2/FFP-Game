@@ -1,18 +1,27 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Bot, History, Settings, Trophy } from '@lucide/vue';
+import { Bot, History, PlayCircle, Settings, Trophy } from '@lucide/vue';
 import type { TournamentResult } from '../../../server/holdem';
 import { usePreferences } from '../preferences';
-import type { Panel, RoomState } from '../types';
+import type { Panel, ReplayStatusPayload, RoomState } from '../types';
 import { signed } from '../cards';
 import RoomChat from './RoomChat.vue';
 import ReportButton from './ReportButton.vue';
 import { tournamentReport } from '../report';
 
-const props = defineProps<{ room: RoomState; seat: number; result: TournamentResult; finishedAt: number; busy: boolean }>();
-defineEmits<{ again: []; sit: []; leave: []; records: []; panel: [name: Panel] }>();
+const props = defineProps<{
+  room: RoomState;
+  seat: number;
+  result: TournamentResult;
+  finishedAt: number;
+  busy: boolean;
+  readonly?: boolean;
+  replayStatus?: ReplayStatusPayload | null;
+  replayWaiting?: boolean;
+}>();
+defineEmits<{ again: []; sit: []; leave: []; records: []; panel: [name: Panel]; replay: [replayId: string] }>();
 const { animationsActive } = usePreferences();
-const report = computed(() => tournamentReport(props.room, props.result, props.finishedAt));
+const report = computed(() => props.readonly ? null : tournamentReport(props.room, props.result, props.finishedAt));
 const isChampion = computed(() => props.result.some(row => row.seat === props.seat && row.rank === 1));
 const won = computed(() => (props.result.find(row => row.seat === props.seat)?.scoreChange ?? 0) > 0);
 const practice = computed(() => props.room.testing || props.result.filter(p => !p.isBot).length < 2);
@@ -35,9 +44,9 @@ const petals = Array.from({ length: 14 }, (_, i) => ({
 </script>
 
 <template>
-  <main class="tournament-results">
+  <main class="tournament-results" :class="{ readonly }">
     <section class="paper" :class="{ champion: isChampion, won }">
-      <div v-if="(isChampion || won) && animationsActive" class="celebrate-layer" aria-hidden="true">
+      <div v-if="!readonly && (isChampion || won) && animationsActive" class="celebrate-layer" aria-hidden="true">
         <span
           v-for="p in petals" :key="p.id" class="cel-piece" :class="'cel-' + p.kind"
           :style="{ left: p.left, '--delay': p.delay, '--drift': p.drift }"
@@ -45,15 +54,15 @@ const petals = Array.from({ length: 14 }, (_, i) => ({
       </div>
       <header>
         <h1><Trophy :size="28" class="cup" />{{ isChampion ? '勇夺冠军' : '锦标赛结算' }}</h1>
-        <ReportButton :report="report" />
-        <RoomChat :seat="seat" />
-        <button class="icon-btn" aria-label="设置" @click="$emit('panel', 'settings')">
+        <ReportButton v-if="!readonly && report" :report="report" />
+        <RoomChat v-if="!readonly" :seat="seat" />
+        <button v-if="!readonly" class="icon-btn" aria-label="设置" @click="$emit('panel', 'settings')">
           <Settings :size="18" />
         </button>
       </header>
       <p>德州扑克 · {{ result.length }} 人 · 房间 {{ room.roomId }}{{ practice ? ' · 不计入总分' : '' }}</p>
       <ol class="standings">
-        <li v-for="(p, i) in result" :key="p.seat" :class="{ self: p.seat === seat, middle: i === Math.ceil(result.length / 2) }">
+        <li v-for="(p, i) in result" :key="p.seat" :class="{ self: p.seat === seat, middle: !readonly && i === Math.ceil(result.length / 2) }">
           <b>{{ p.rank }}</b>
           <i class="portrait" :class="'cat-' + p.seat" />
           <strong class="truncate">{{ p.nickname }}{{ p.seat === seat ? '（我）' : '' }}</strong>
@@ -61,13 +70,27 @@ const petals = Array.from({ length: 14 }, (_, i) => ({
           <span :class="{ red: p.scoreChange > 0 }">{{ p.isBot ? '—' : signed(p.scoreChange) }}</span>
         </li>
       </ol>
-      <footer data-chat-stop>
+      <div v-if="!readonly && seat >= 0" class="replay-entry" data-chat-stop>
+        <button
+          v-if="replayStatus?.replayId"
+          type="button"
+          class="replay-btn"
+          @click="$emit('replay', replayStatus.replayId)"
+        >
+          <PlayCircle :size="16" />回放本局
+        </button>
+        <button v-else-if="replayWaiting" type="button" class="replay-btn pending" disabled>
+          回放准备中…
+        </button>
+        <span v-else class="replay-none">无回放</span>
+      </div>
+      <footer v-if="!readonly" data-chat-stop>
         <button :disabled="busy" @click="$emit('leave')">返回大厅</button>
         <button v-if="seat < 0 && room.players.length < 6" class="primary" :disabled="busy" @click="$emit('sit')">入座参加下一局</button>
         <button v-else class="primary" :disabled="busy" @click="$emit('again')">{{ seat < 0 ? '继续观战' : '再来一局' }}</button>
         <button @click="$emit('records')"><History :size="16" />我的战绩</button>
       </footer>
-      <p>{{ seat < 0 ? '正在观战，可在下局开始前入座' : '再来一局将回到原房间，由房主重新开赛' }}</p>
+      <p v-if="!readonly">{{ seat < 0 ? '正在观战，可在下局开始前入座' : '再来一局将回到原房间，由房主重新开赛' }}</p>
     </section>
   </main>
 </template>
@@ -179,5 +202,38 @@ footer button { min-height: 40px; }
   footer button { min-height: 36px; }
   .standings li { min-height: 27px; padding-block: 1px; }
   .standings .portrait { width: 22px; }
+}
+.replay-entry {
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 8px;
+}
+.replay-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  border: 1px solid #16604e88;
+  background: #e6f2e8;
+  color: #115443;
+  font-size: 14px;
+  font-weight: 650;
+}
+.replay-btn.pending {
+  opacity: .72;
+  background: #f3ead4;
+  border-color: #c8b48c;
+  color: var(--muted);
+}
+.replay-none {
+  font-size: 13px;
+  color: var(--muted);
+}
+.tournament-results.readonly {
+  min-height: 0;
+  padding: 8px clamp(8px, 1.8vw, 18px);
+}
+.tournament-results.readonly .paper {
+  animation: none;
+  padding: clamp(14px, 3vw, 28px);
 }
 </style>

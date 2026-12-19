@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import { ArrowLeft, ChevronRight, History, RefreshCw, Trophy, X } from '@lucide/vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { ArrowLeft, ChevronRight, History, PlayCircle, RefreshCw, Trophy, X } from '@lucide/vue';
 import { modeNames, playNames, signed } from '../cards';
 import TransferList from './TransferList.vue';
 import SettingsPanel from './SettingsPanel.vue';
 import PlayerStats from './PlayerStats.vue';
-import type { GameMode, GameState, LeaderboardPlayer, MatchHistory, Panel, ScoreTotal, PlayerStats as Stats } from '../types';
+import type {
+  GameMode, GameState, LeaderboardPlayer, MatchHistory, Panel, ReplayListItem, ScoreTotal, PlayerStats as Stats,
+} from '../types';
 
 const props = defineProps<{
   panel: Panel;
@@ -14,8 +16,9 @@ const props = defineProps<{
   players: ScoreTotal[];
   seat: number | null;
   tribute: GameState['tribute'];
+  replayRefreshKey?: number;
 }>();
-const emit = defineEmits<{ close: []; leave: []; panel: [name: Panel] }>();
+const emit = defineEmits<{ close: []; leave: []; panel: [name: Panel]; openReplay: [replayId: string] }>();
 const titles: Record<Panel, string> = {
   rules: '玩法说明', review: '本局换牌记录', records: '我的战绩', leaderboard: '积分榜', leave: '离开牌局？', settings: '设置',
 };
@@ -25,21 +28,38 @@ const profile = ref('');
 const stats = shallowRef<Stats>();
 const details = ref(false);
 const matches = shallowRef<MatchHistory[]>([]);
+const matchesLoaded = ref(false);
 const selected = shallowRef<MatchHistory>();
+const replays = shallowRef<ReplayListItem[]>([]);
 const loading = ref(false);
 const failed = ref(false);
+const matchesLoading = ref(false);
+const matchesFailed = ref(false);
+const replaysLoading = ref(false);
+const replaysFailed = ref(false);
+const replaysUnavailable = ref(false);
 const date = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
 });
-let controller: AbortController | undefined;
+let primaryController: AbortController | undefined;
+let matchesController: AbortController | undefined;
+let replaysController: AbortController | undefined;
 
-async function load() {
+const replayByMatchId = computed(() => {
+  const map = new Map<number, ReplayListItem>();
+  for (const item of replays.value) {
+    if (item.matchId !== null) map.set(item.matchId, item);
+  }
+  return map;
+});
+
+async function loadPrimary() {
   const mine = props.panel === 'records';
   if (mine && !props.token) return;
-  const path = mine ? (details.value ? '/api/matches' : '/api/stats')
+  const path = mine ? '/api/stats'
     : profile.value ? '/api/stats/' + profile.value : '/api/leaderboard?profiles=1';
-  controller?.abort();
-  const active = controller = new AbortController();
+  primaryController?.abort();
+  const active = primaryController = new AbortController();
   loading.value = true;
   failed.value = false;
   const timeout = window.setTimeout(() => active.abort(), 8000);
@@ -50,27 +70,102 @@ async function load() {
     });
     const data = await response.json();
     if (!response.ok || !data.ok) throw Error();
-    if (active !== controller) return;
-    if (data.matches) matches.value = data.matches;
-    else if (data.stats) stats.value = data.stats;
+    if (active !== primaryController) return;
+    if (data.stats) stats.value = data.stats;
     else leaders.value = data.players;
   } catch {
-    if (active === controller) failed.value = true;
+    if (active === primaryController) failed.value = true;
   } finally {
     window.clearTimeout(timeout);
-    if (active === controller) loading.value = false;
+    if (active === primaryController) loading.value = false;
   }
+}
+
+async function loadMatches() {
+  if (props.panel !== 'records' || !props.token) return;
+  matchesController?.abort();
+  const active = matchesController = new AbortController();
+  matchesLoading.value = true;
+  matchesFailed.value = false;
+  const timeout = window.setTimeout(() => active.abort(), 8000);
+  try {
+    const response = await fetch('/api/matches', {
+      headers: { Authorization: 'Bearer ' + props.token },
+      signal: active.signal,
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok || !Array.isArray(data.matches)) throw Error();
+    if (active !== matchesController) return;
+    matches.value = data.matches;
+    matchesLoaded.value = true;
+  } catch {
+    if (active === matchesController) matchesFailed.value = true;
+  } finally {
+    window.clearTimeout(timeout);
+    if (active === matchesController) matchesLoading.value = false;
+  }
+}
+
+async function loadReplays() {
+  if (props.panel !== 'records' || !props.token) return;
+  replaysController?.abort();
+  const active = replaysController = new AbortController();
+  replaysLoading.value = true;
+  replaysFailed.value = false;
+  replaysUnavailable.value = false;
+  const timeout = window.setTimeout(() => active.abort(), 8000);
+  try {
+    const response = await fetch('/api/replays', {
+      headers: { Authorization: 'Bearer ' + props.token },
+      signal: active.signal,
+    });
+    if (active !== replaysController) return;
+    if (response.status === 404) {
+      replays.value = [];
+      replaysUnavailable.value = true;
+      return;
+    }
+    const data = await response.json();
+    if (!response.ok || !data.ok || !Array.isArray(data.items)) throw Error();
+    if (active !== replaysController) return;
+    replays.value = data.items;
+  } catch {
+    if (active === replaysController) replaysFailed.value = true;
+  } finally {
+    window.clearTimeout(timeout);
+    if (active === replaysController) replaysLoading.value = false;
+  }
+}
+
+function loadRecords() {
+  void loadPrimary();
+  void loadMatches();
+  void loadReplays();
+}
+
+function openDetails() {
+  details.value = true;
+  if (!matchesLoaded.value && !matchesLoading.value) void loadMatches();
 }
 
 watch([profile, details, selected], () => {
   if (dialog.value) dialog.value.scrollTop = 0;
 });
 
+watch(() => props.replayRefreshKey, () => {
+  if (props.panel === 'records' && props.token) void loadReplays();
+});
+
 onMounted(() => {
   dialog.value?.showModal();
-  if (props.panel === 'records' || props.panel === 'leaderboard') void load();
+  if (props.panel === 'records') loadRecords();
+  else if (props.panel === 'leaderboard') void loadPrimary();
 });
-onUnmounted(() => controller?.abort());
+onUnmounted(() => {
+  primaryController?.abort();
+  matchesController?.abort();
+  replaysController?.abort();
+});
 watch(() => props.panel, panel => {
   const target = panel === 'rules' ? '.rules-back' : '.rules-link';
   if (dialog.value) dialog.value.scrollTop = 0;
@@ -86,7 +181,7 @@ watch(() => props.panel, panel => {
         <button v-if="profile" aria-label="返回积分榜" :disabled="loading" @click="profile = ''; failed = false"><ArrowLeft :size="20" /></button>
         <button v-if="details" aria-label="返回我的战绩" :disabled="loading" @click="details = false; selected = undefined; failed = false"><ArrowLeft :size="20" /></button>
         <h2 id="panel-title">{{ profile ? '玩家战绩' : details ? '对局明细' : titles[panel] }}</h2>
-        <button v-if="panel === 'leaderboard' && !profile" aria-label="刷新积分榜" :disabled="loading" @click="load"><RefreshCw :size="18" /></button>
+        <button v-if="panel === 'leaderboard' && !profile" aria-label="刷新积分榜" :disabled="loading" @click="loadPrimary"><RefreshCw :size="18" /></button>
         <button aria-label="关闭" @click="emit('close')"><X :size="22" /></button>
       </header>
       <component
@@ -152,16 +247,28 @@ watch(() => props.panel, panel => {
         <p>测试房和有机器人的牌局不计入总分与战绩。</p>
         </section>
       </article>
-      <div v-else-if="loading || failed" class="empty" role="status">
-        {{ failed ? '加载失败' : '正在加载…' }}
-        <button v-if="failed" class="secondary" @click="load">重试</button>
+      <div v-else-if="(details ? matchesLoading && !matchesLoaded : loading) || (details ? matchesFailed && !matchesLoaded : failed)" class="empty" role="status">
+        {{ (details ? matchesFailed : failed) ? '加载失败' : '正在加载…' }}
+        <button v-if="details ? matchesFailed : failed" class="secondary" @click="details ? loadMatches() : loadPrimary()">重试</button>
       </div>
-      <PlayerStats v-else-if="stats && (profile || (panel === 'records' && !details))"
-        :stats="stats" :personal="!profile" @details="details = true; load()" />
+      <PlayerStats
+        v-else-if="stats && (profile || (panel === 'records' && !details))"
+        :stats="stats"
+        :personal="!profile"
+        :matches="!profile ? matches : undefined"
+        :matches-loaded="!profile ? matchesLoaded : undefined"
+        :replays="!profile ? replays : undefined"
+        :replays-loading="!profile ? replaysLoading : undefined"
+        :replays-failed="!profile ? replaysFailed : undefined"
+        :replays-unavailable="!profile ? replaysUnavailable : undefined"
+        @details="openDetails"
+        @open-replay="emit('openReplay', $event)"
+        @retry-replays="loadReplays"
+      />
       <template v-else-if="panel === 'leaderboard'">
         <ol v-if="leaders.length" class="standings">
           <li v-for="(player, i) in leaders" :key="player.publicId">
-            <button class="profile-link" @click="profile = player.publicId; load()">
+            <button class="profile-link" @click="profile = player.publicId; loadPrimary()">
               <b>{{ i + 1 }}</b><strong class="truncate">{{ player.nickname }}</strong>
               <span>{{ signed(player.score) }}</span><ChevronRight :size="16" />
             </button>
@@ -170,7 +277,18 @@ watch(() => props.panel, panel => {
         <p v-else class="empty"><Trophy /> 暂无积分排名</p>
       </template>
       <template v-else-if="selected">
-        <button class="detail-back" @click="selected = undefined"><ArrowLeft :size="16" />返回列表</button>
+        <div class="detail-bar">
+          <button class="detail-back" @click="selected = undefined"><ArrowLeft :size="16" />返回列表</button>
+          <button
+            v-if="replayByMatchId.has(selected.id)"
+            type="button"
+            class="detail-replay-btn"
+            @click="emit('openReplay', replayByMatchId.get(selected.id)!.replayId)"
+          >
+            <PlayCircle :size="15" />回放本局
+          </button>
+          <span v-else class="detail-replay-none">{{ replaysLoading ? '加载中…' : '无回放' }}</span>
+        </div>
         <p>{{ modeNames[selected.mode] }}{{ selected.playerCount ? ' · ' + selected.playerCount + ' 人' : '' }} · 房间 {{ selected.roomId }} · {{ date.format(new Date(selected.createdAt)) }}</p>
         <ol class="standings">
           <li v-for="player in selected.players" :key="player.seat">
@@ -183,7 +301,12 @@ watch(() => props.panel, panel => {
         <button v-for="match in matches" :key="match.id" @click="selected = match">
           <strong>{{ modeNames[match.mode] }}{{ match.playerCount ? ' · ' + match.playerCount + ' 人' : '' }}</strong>
           <small>{{ date.format(new Date(match.createdAt)) }}</small>
-          <span>{{ match.rank ? '第' + match.rank + '名' : '未出完' }}</span> <b>{{ signed(match.scoreChange) }}</b><ChevronRight :size="16" />
+          <span>{{ match.rank ? '第' + match.rank + '名' : '未出完' }}</span>
+          <b>{{ signed(match.scoreChange) }}</b>
+          <em class="match-replay-chip" :class="{ has: replayByMatchId.has(match.id) }">
+            {{ replayByMatchId.has(match.id) ? '回放' : '无回放' }}
+          </em>
+          <ChevronRight :size="16" />
         </button>
       </div>
       <p v-else-if="panel === 'records'" class="empty"><History />暂无对局记录<small>与好友完成正式牌局后可在这里查看</small></p>
@@ -195,4 +318,38 @@ watch(() => props.panel, panel => {
 .standings li:has(.profile-link) { padding-block: 0; }
 .profile-link { width: 100%; min-height: 48px; gap: 10px; }
 .profile-link svg { color: var(--muted); }
+.detail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.detail-replay-btn {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  border: 1px solid #16604e77;
+  background: #e6f2e8;
+  color: #115443;
+  font-size: 13px;
+  font-weight: 650;
+}
+.detail-replay-none {
+  font-size: 13px;
+  color: var(--muted);
+}
+.match-replay-chip {
+  font-style: normal;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: #ece4d0;
+  color: var(--muted);
+  flex: none;
+}
+.match-replay-chip.has {
+  background: #e1f1e6;
+  color: #115443;
+  font-weight: 650;
+}
 </style>

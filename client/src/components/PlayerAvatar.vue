@@ -1,9 +1,16 @@
 <script setup lang="ts">
-defineProps<{ seat: number; viewer: number; name: string }>();
+defineProps<{ seat: number; viewer: number; name: string; readonly?: boolean }>();
 </script>
 
 <template>
+  <i
+    v-if="readonly"
+    class="portrait"
+    :class="['cat-' + seat, { 'self-avatar': viewer === seat }]"
+    aria-hidden="true"
+  />
   <button
+    v-else
     type="button"
     :data-avatar="seat"
     :data-self-avatar="viewer === seat ? '' : undefined"

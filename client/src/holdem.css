@@ -492,3 +492,21 @@
   .holdem-seat:not(.own) .hole-pair { --w: min(4cqw, 10cqh); }
   .stack small { display: none; }
 }
+
+.holdem-table.readonly {
+  height: 100%;
+  min-height: 0;
+  padding: 2px clamp(6px, 1.4vw, 18px) 4px;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+.holdem-table.readonly .holdem-arena .face {
+  animation: none;
+}
+.holdem-table.readonly .holdem-seat:not(.own) .hole-pair {
+  --w: max(22px, min(4.6cqw, 7.6cqh, 40px));
+}
+@container poker (max-aspect-ratio: 6/5) {
+  .holdem-table.readonly .holdem-seat:not(.own) .hole-pair {
+    --w: max(22px, min(8.4cqw, 6.4cqh, 38px));
+  }
+}

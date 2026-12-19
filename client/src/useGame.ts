@@ -4,7 +4,7 @@ import type { HoldemState, TournamentResult } from '../../server/holdem';
 import type { EmoteEvent, EmoteKind, Interaction, InteractionKind } from '../../server/room';
 import { cardKey, sortCards } from './cards';
 import { entry, socket } from './socket';
-import type { Card, GameMode, GameOver, GameState, LiveGameEvent, LiveGameEventInput, RematchState, RoomState, TablePlay, Team, Turn } from './types';
+import type { Card, GameMode, GameOver, GameState, LiveGameEvent, LiveGameEventInput, RematchState, ReplayStatusPayload, RoomState, TablePlay, Team, Turn } from './types';
 
 interface Session {
   roomId: string;
@@ -47,6 +47,9 @@ export function useGame() {
   const holdem = shallowRef<HoldemState | null>(null);
   const standings = shallowRef<TournamentResult | null>(null);
   const holdemFinishedAt = ref(0);
+  const replayStatus = shallowRef<ReplayStatusPayload | null>(null);
+  const replayStatusWaiting = ref(false);
+  const liveGameStartSeq = ref(0);
   const chat = shallowReactive({
     messages: [] as ChatMessage[], unread: 0, open: false, send: sendChat,
   });
@@ -66,6 +69,8 @@ export function useGame() {
   let publicCallRevealed = false;
   let toastTimer: number;
   let restoreTimer: number;
+  let replayWaitTimer: number;
+  let pendingReplayStatus: ReplayStatusPayload | null = null;
   let connection = 0;
 
   function subscribeLive(listener: (event: LiveGameEvent) => void) {
@@ -121,14 +126,71 @@ export function useGame() {
     }
   }
 
+  function clearReplayStatus() {
+    window.clearTimeout(replayWaitTimer);
+    replayStatus.value = null;
+    replayStatusWaiting.value = false;
+    pendingReplayStatus = null;
+  }
+
+  function currentSettlement(): { mode: GameMode; finishedAt: number } | null {
+    const activeRoom = room.value;
+    if (!activeRoom || seat.value === null || seat.value < 0) return null;
+    if (activeRoom.mode === 'holdem') {
+      if (!standings.value || !holdemFinishedAt.value) return null;
+      return { mode: 'holdem', finishedAt: holdemFinishedAt.value };
+    }
+    const finishedAt = game.result?.finishedAt;
+    if (!finishedAt) return null;
+    return { mode: activeRoom.mode, finishedAt };
+  }
+
+  function syncReplayStatus(startWait = false) {
+    const settlement = currentSettlement();
+    if (!settlement) {
+      if (replayStatus.value) {
+        replayStatus.value = null;
+      }
+      replayStatusWaiting.value = false;
+      window.clearTimeout(replayWaitTimer);
+      return;
+    }
+    if (
+      pendingReplayStatus
+      && pendingReplayStatus.mode === settlement.mode
+      && pendingReplayStatus.finishedAt === settlement.finishedAt
+    ) {
+      replayStatus.value = pendingReplayStatus;
+      pendingReplayStatus = null;
+      replayStatusWaiting.value = false;
+      window.clearTimeout(replayWaitTimer);
+      return;
+    }
+    if (
+      replayStatus.value
+      && (replayStatus.value.mode !== settlement.mode || replayStatus.value.finishedAt !== settlement.finishedAt)
+    ) {
+      replayStatus.value = null;
+    }
+    if (startWait && !replayStatus.value) {
+      replayStatusWaiting.value = true;
+      window.clearTimeout(replayWaitTimer);
+      replayWaitTimer = window.setTimeout(() => {
+        replayStatusWaiting.value = false;
+      }, 5000);
+    }
+  }
+
   function resetTable() {
     holdem.value = null;
     standings.value = null;
+    holdemFinishedAt.value = 0;
     liveHoldem.value = false;
     freshDeal = false;
     freshTribute = false;
     freshCall = false;
     publicCallRevealed = false;
+    clearReplayStatus();
     Object.assign(game, emptyGame());
   }
 
@@ -267,7 +329,13 @@ export function useGame() {
       token.value = reply.playerToken;
       localStorage.setItem('ffp:playerToken', reply.playerToken);
     }
-    if ('sit' in data) standings.value = null;
+    if ('sit' in data) {
+      standings.value = null;
+      holdemFinishedAt.value = 0;
+      clearReplayStatus();
+    } else {
+      syncReplayStatus(true);
+    }
     resumeId = reply.roomId;
     localStorage.setItem(roomKey, reply.roomId);
   }
@@ -329,7 +397,12 @@ export function useGame() {
     });
     socket.on('room:state', (state: RoomState) => {
       room.value = state;
-      if (state.phase === 'waiting' && state.mode !== 'holdem') Object.assign(game, emptyGame());
+      if (state.phase === 'waiting' && state.mode !== 'holdem') {
+        Object.assign(game, emptyGame());
+        clearReplayStatus();
+      } else {
+        syncReplayStatus(false);
+      }
     });
     socket.on('chat:history', (messages: ChatMessage[]) => {
       const last = chat.messages.at(-1)?.id ?? 0;
@@ -347,10 +420,14 @@ export function useGame() {
     socket.on('emote:show', (emote: EmoteEvent) => pushLive({ kind: 'emote', emote }));
     socket.on('holdem:state', (state: HoldemState) => {
       // 加入和原连接重连都会在应答前收到快照，不补播断线期间的下注和派奖。
+      const startedLive = !joining && holdem.value === null;
       liveHoldem.value = !joining;
       const offset = Date.now() - state.serverNow;
       standings.value = null;
+      holdemFinishedAt.value = 0;
+      clearReplayStatus();
       holdem.value = { ...state, deadline: state.deadline + offset, nextAt: state.nextAt + offset };
+      if (startedLive) liveGameStartSeq.value++;
     });
     socket.on('holdem:over', (result: TournamentResult, finishedAt: number) => {
       const live = !joining && holdem.value !== null;
@@ -358,6 +435,7 @@ export function useGame() {
       liveHoldem.value = false;
       standings.value = result;
       holdemFinishedAt.value = finishedAt;
+      syncReplayStatus(true);
       if (live && seat.value !== null && seat.value >= 0) {
         const me = result.find(row => row.seat === seat.value);
         pushLive({ kind: 'holdem-over', isChampion: me?.rank === 1, won: (me?.scoreChange ?? 0) > 0 });
@@ -366,10 +444,12 @@ export function useGame() {
     // 服务端在 join 的应答前重放发牌和回合。先接收快照，不能依赖此时的本地座位。
     socket.on('game:start', () => {
       Object.assign(game, emptyGame());
+      clearReplayStatus();
       freshDeal = true;
       freshTribute = true;
       freshCall = true;
       publicCallRevealed = false;
+      if (!joining) liveGameStartSeq.value++;
     });
     socket.on('game:deal', ({ cards }: { cards: Card[] }) => {
       Object.assign(game, emptyGame(), { hand: sortCards(cards) });
@@ -455,7 +535,12 @@ export function useGame() {
       const live = Boolean(result.lastPlay && game.turn);
       game.deadline = null;
       game.result = result;
+      syncReplayStatus(true);
       if (live) pushLive({ kind: 'game-over', result });
+    });
+    socket.on('replay:status', (payload: ReplayStatusPayload) => {
+      pendingReplayStatus = payload;
+      syncReplayStatus(false);
     });
     socket.on('game:rematch-state', (state: RematchState & { serverNow: number }) => {
       const expiresAt = state.expiresAt ? Date.now() + state.expiresAt - state.serverNow : null;
@@ -480,6 +565,7 @@ export function useGame() {
   onUnmounted(() => {
     window.clearTimeout(toastTimer);
     window.clearTimeout(restoreTimer);
+    window.clearTimeout(replayWaitTimer);
     window.removeEventListener('online', resume);
     window.removeEventListener('focus', resume);
     window.removeEventListener('storage', syncIdentity);
@@ -490,6 +576,7 @@ export function useGame() {
 
   return {
     room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-    emoteCooldownUntil, liveHoldem, holdemFinishedAt, subscribeLive, enter, sit, act, interact, sendEmote, leave, notify, reconnect,
+    emoteCooldownUntil, liveHoldem, holdemFinishedAt, replayStatus, replayStatusWaiting, liveGameStartSeq,
+    clearReplayStatus, subscribeLive, enter, sit, act, interact, sendEmote, leave, notify, reconnect,
   };
 }

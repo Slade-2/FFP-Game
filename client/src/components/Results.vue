@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ArrowLeftRight, CheckCheck, History, Settings, Trophy } from '@lucide/vue';
+import { ArrowLeftRight, CheckCheck, History, PlayCircle, Settings, Trophy } from '@lucide/vue';
 import { cardKey, modeNames, playNames, signed, sortCards } from '../cards';
 import { classifyGameOutcome } from '../experience';
 import { usePreferences } from '../preferences';
-import type { GameOver, GameState, Panel, RematchState, RoomState } from '../types';
+import type { GameOver, GameState, Panel, RematchState, ReplayStatusPayload, RoomState } from '../types';
 import CalledCard from './CalledCard.vue';
 import CardView from './CardView.vue';
 import Countdown from './Countdown.vue';
@@ -20,10 +20,13 @@ const props = defineProps<{
   rematch: RematchState | null;
   busy: boolean;
   hasReview: boolean;
+  readonly?: boolean;
+  replayStatus?: ReplayStatusPayload | null;
+  replayWaiting?: boolean;
 }>();
-defineEmits<{ vote: [value: boolean]; sit: []; leave: []; records: []; review: []; panel: [name: Panel] }>();
+defineEmits<{ vote: [value: boolean]; sit: []; leave: []; records: []; review: []; panel: [name: Panel]; replay: [replayId: string] }>();
 const { animationsActive } = usePreferences();
-const report = computed(() => tableReport(props.room, props.result));
+const report = computed(() => props.readonly ? null : tableReport(props.room, props.result));
 const outcome = computed(() => props.seat < 0 ? 'neutral' : classifyGameOutcome(props.result, props.seat));
 const petals = Array.from({ length: 12 }, (_, i) => ({
   id: i,
@@ -57,9 +60,9 @@ const rows = computed(() => props.result.rankings.map(seat => {
 </script>
 
 <template>
-  <main class="results">
+  <main class="results" :class="{ readonly }">
     <section class="paper" :class="'outcome-' + outcome">
-      <div v-if="outcome === 'win' && animationsActive" class="celebrate-layer" aria-hidden="true">
+      <div v-if="!readonly && outcome === 'win' && animationsActive" class="celebrate-layer" aria-hidden="true">
         <span
           v-for="p in petals" :key="p.id" class="cel-piece" :class="'cel-' + p.kind"
           :style="{ left: p.left, '--delay': p.delay, '--drift': p.drift }"
@@ -68,9 +71,9 @@ const rows = computed(() => props.result.rankings.map(seat => {
       <header>
         <div class="title">
           <h1><Trophy class="cup" />{{ seat < 0 ? '观战结算' : result.rankings[0] === seat ? '拿下头游' : '本局结算' }}</h1>
-          <ReportButton :report="report" />
-          <RoomChat :seat="seat" />
-          <button class="icon-btn" aria-label="设置" @click="$emit('panel', 'settings')">
+          <ReportButton v-if="!readonly && report" :report="report" />
+          <RoomChat v-if="!readonly" :seat="seat" />
+          <button v-if="!readonly" class="icon-btn" aria-label="设置" @click="$emit('panel', 'settings')">
             <Settings :size="18" />
           </button>
           <button v-if="hasReview" class="review-button" aria-label="换牌记录" title="换牌记录" @click="$emit('review')">
@@ -113,7 +116,21 @@ const rows = computed(() => props.result.rankings.map(seat => {
         </li>
       </ol>
       <div v-if="room.mode === 'tribute'" class="next-round">{{ nextRound }}</div>
-      <footer data-chat-stop>
+      <div v-if="!readonly && seat >= 0" class="replay-entry" data-chat-stop>
+        <button
+          v-if="replayStatus?.replayId"
+          type="button"
+          class="replay-btn"
+          @click="$emit('replay', replayStatus.replayId)"
+        >
+          <PlayCircle :size="16" />回放本局
+        </button>
+        <button v-else-if="replayWaiting" type="button" class="replay-btn pending" disabled>
+          回放准备中…
+        </button>
+        <span v-else class="replay-none">无回放</span>
+      </div>
+      <footer v-if="!readonly" data-chat-stop>
         <button @click="$emit('leave')">返回大厅</button>
         <button v-if="seat < 0" class="primary" :disabled="busy || room.players.length === 4" @click="$emit('sit')">
           {{ room.players.length === 4 ? '观战中 · 等待下一局' : '入座参加下一局' }}
@@ -337,5 +354,44 @@ footer .countdown { color: inherit; }
   li { min-height: 35px; }
   .scores li:nth-child(3) { margin-top: 30px; }
   .next-round { margin-bottom: 3px; }
+}
+.replay-entry {
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 10px;
+}
+.replay-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  border: 1px solid #16604e88;
+  background: #e6f2e8;
+  color: #115443;
+  font-size: 14px;
+  font-weight: 650;
+}
+.replay-btn.pending {
+  opacity: .72;
+  background: #f3ead4;
+  border-color: #c8b48c;
+  color: var(--muted);
+}
+.replay-none {
+  font-size: 13px;
+  color: var(--muted);
+}
+.results.readonly {
+  min-height: 0;
+  padding: 8px clamp(8px, 1.8vw, 18px);
+}
+.results.readonly .paper {
+  animation: none;
+  padding: clamp(14px, 2.6vw, 28px);
+}
+.results.readonly .scores li:nth-child(3) {
+  margin-top: 0;
+}
+.results.readonly .spread .face {
+  animation: none;
 }
 </style>

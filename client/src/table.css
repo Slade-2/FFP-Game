@@ -709,3 +709,18 @@
 .face.compact .pip { display: none; }
 .face.compact .index { inset: 0; width: 100%; justify-content: center; gap: 0; }
 .face.compact .index svg { width: 1em; height: 1em; }
+
+.game-screen.readonly {
+  height: 100%;
+  min-height: 0;
+  padding: 2px clamp(6px, 1.4vw, 18px);
+  grid-template-rows: minmax(0, 1fr);
+}
+.game-screen.readonly .table-container {
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.game-screen.readonly .played .face,
+.game-screen.readonly .final-cards .face {
+  animation: none;
+}

@@ -14,6 +14,7 @@ const props = defineProps<{
   selected?: number;
   busy?: boolean;
   interactive?: boolean;
+  readonly?: boolean;
 }>();
 defineEmits<{ choose: [card: Card] }>();
 
@@ -25,29 +26,29 @@ function name(seat: number) {
 
 <template>
   <component
-    :is="choosing && to === null ? 'button' : 'div'"
+    :is="!readonly && choosing && to === null ? 'button' : 'div'"
     v-for="({ from, card, to }, i) in transfers" :key="cardKey(card)"
-    class="transfer" :class="{ chosen: selected === cardKey(card), delivered: to !== null }"
-    :data-no-tap-sfx="choosing && to === null ? '' : undefined"
-    :style="{ '--i': i }" :disabled="choosing && to === null && busy || undefined"
-    :aria-pressed="choosing && to === null ? selected === cardKey(card) : undefined"
-    @click="choosing && to === null && $emit('choose', card)"
+    class="transfer" :class="{ chosen: !readonly && selected === cardKey(card), delivered: to !== null }"
+    :data-no-tap-sfx="!readonly && choosing && to === null ? '' : undefined"
+    :style="{ '--i': i }" :disabled="!readonly && choosing && to === null && busy || undefined"
+    :aria-pressed="!readonly && choosing && to === null ? selected === cardKey(card) : undefined"
+    @click="!readonly && choosing && to === null && $emit('choose', card)"
   >
     <span class="person">
-      <PlayerAvatar v-if="interactive && (!choosing || to !== null)" :seat="from" :viewer="seat" :name="name(from)" />
+      <PlayerAvatar v-if="!readonly && interactive && (!choosing || to !== null)" :seat="from" :viewer="seat" :name="name(from)" />
       <i v-else class="portrait" :class="'cat-' + from" />
       <span class="truncate" :title="name(from)">{{ name(from) }}</span>
     </span>
     <CardView class="compact" :card="card" />
     <ArrowRight class="flow" :size="18" />
     <span v-if="to !== null" :key="to" class="person target">
-      <PlayerAvatar v-if="interactive" :seat="to" :viewer="seat" :name="name(to)" />
+      <PlayerAvatar v-if="!readonly && interactive" :seat="to" :viewer="seat" :name="name(to)" />
       <i v-else class="portrait" :class="'cat-' + to" />
       <span class="truncate" :title="name(to)">{{ name(to) }}</span>
     </span>
     <span v-else class="choice">
-      <template v-if="selected === cardKey(card)"><Check :size="16" />已选</template>
-      <template v-else>{{ choosing ? '选这张' : '待选' }}</template>
+      <template v-if="!readonly && selected === cardKey(card)"><Check :size="16" />已选</template>
+      <template v-else>{{ !readonly && choosing ? '选这张' : '待选' }}</template>
     </span>
   </component>
 </template>

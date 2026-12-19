@@ -222,3 +222,26 @@
   .stage-nav svg { display: none; }
   .stage-nav b { white-space: nowrap; padding-inline: 5px; }
 }
+
+.exchange.readonly {
+  min-height: 0;
+  height: auto;
+  padding: 4px clamp(6px, 1.5vw, 18px) 6px;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.exchange.readonly .readonly-stage-nav {
+  gap: 8px;
+  padding-block: 2px 6px;
+  color: #b4cbc0;
+}
+.exchange.readonly .readonly-stage-nav b {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.exchange.readonly .ledger {
+  min-height: 0;
+  padding: clamp(10px, 1.8dvh, 20px) clamp(12px, 1.8vw, 24px);
+}
+.exchange.readonly .trade-desk {
+  padding-block: 4px;
+}

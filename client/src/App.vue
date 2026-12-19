@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { History, Settings, Trophy, WifiOff } from '@lucide/vue';
 import Lobby from './components/Lobby.vue';
 import TributeTable from './components/TributeTable.vue';
@@ -7,6 +7,7 @@ import GameTable from './components/GameTable.vue';
 import HoldemTable from './components/HoldemTable.vue';
 import HoldemResults from './components/HoldemResults.vue';
 import PanelDialog from './components/PanelDialog.vue';
+import ReplayViewer from './components/ReplayViewer.vue';
 import Results from './components/Results.vue';
 import ChatDanmaku from './components/ChatDanmaku.vue';
 import EmoteLayer from './components/EmoteLayer.vue';
@@ -20,9 +21,13 @@ import type { Panel } from './types';
 const { prefs } = usePreferences();
 const {
   room, game, holdem, standings, seat, token, nickname, invite, connected, pending, toast,
-  emoteCooldownUntil, liveHoldem, holdemFinishedAt, subscribeLive, enter, sit, act, interact, sendEmote, leave, notify, reconnect,
+  emoteCooldownUntil, liveHoldem, holdemFinishedAt, replayStatus, replayStatusWaiting, liveGameStartSeq,
+  clearReplayStatus, subscribeLive, enter, sit, act, interact, sendEmote, leave, notify, reconnect,
 } = useGame();
 const panel = ref<Panel | null>(null);
+const activeReplayId = ref<string | null>(null);
+const replayRefreshKey = ref(0);
+let replayReturnFocus: HTMLElement | null = null;
 const interactions = ref<InstanceType<typeof InteractionLayer>>();
 const emotes = ref<InstanceType<typeof EmoteLayer>>();
 const playing = computed(() => room.value && (room.value.phase !== 'waiting' || !!standings.value) && seat.value !== null);
@@ -31,6 +36,36 @@ const finishing = ref(false);
 const dealStamp = ref(0);
 const tributeFreshStamp = ref(0);
 let outcomeTimer = 0;
+
+function openReplay(replayId: string) {
+  if (!token.value) {
+    notify('请先完成身份验证后再查看回放');
+    return;
+  }
+  replayReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  activeReplayId.value = replayId;
+}
+
+function closeReplay() {
+  activeReplayId.value = null;
+  const target = replayReturnFocus;
+  replayReturnFocus = null;
+  void nextTick(() => {
+    if (target && target.isConnected) target.focus();
+  });
+}
+
+function onReplayUnauthorized() {
+  closeReplay();
+  notify('登录身份已变更或失效，已退出回放');
+}
+
+function onReplayNotFound(replayId: string) {
+  replayRefreshKey.value++;
+  if (replayStatus.value?.replayId === replayId) {
+    replayStatus.value = { ...replayStatus.value, replayId: null };
+  }
+}
 
 function onShellClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null;
@@ -125,7 +160,19 @@ watch(() => game.result, (result, _, onCleanup) => {
   }
 });
 watch([playing, standings], () => { panel.value = null; });
+watch(liveGameStartSeq, () => {
+  if (activeReplayId.value) {
+    activeReplayId.value = null;
+    replayReturnFocus = null;
+    panel.value = null;
+    notify('原房间已开始新局，已切回牌桌');
+  }
+});
 watch(token, value => {
+  if (activeReplayId.value) {
+    activeReplayId.value = null;
+    replayReturnFocus = null;
+  }
   if (!value || panel.value === 'records') panel.value = null;
 });
 </script>
@@ -136,8 +183,9 @@ watch(token, value => {
       <template v-if="room.mode === 'holdem'">
         <HoldemResults
           v-if="standings" :result="standings" :room="room" :seat="seat" :busy="busy"
-          :finished-at="holdemFinishedAt" @again="standings = null" @sit="sit"
-          @leave="leave" @records="panel = 'records'" @panel="panel = $event"
+          :finished-at="holdemFinishedAt" :replay-status="replayStatus" :replay-waiting="replayStatusWaiting"
+          @again="standings = null; clearReplayStatus()" @sit="sit"
+          @leave="leave" @records="panel = 'records'" @panel="panel = $event" @replay="openReplay"
         />
         <HoldemTable
           v-else-if="holdem" :state="holdem" :room="room" :seat="seat" :busy="busy" :live="liveHoldem"
@@ -156,7 +204,9 @@ watch(token, value => {
       />
       <Results
         v-else :room="room" :seat="seat" :result="game.result" :rematch="game.rematch" :call="game.call"
-        :busy="busy" :has-review="seat >= 0 && game.tribute?.stage === 'done'" @review="panel = 'review'"
+        :busy="busy" :has-review="seat >= 0 && game.tribute?.stage === 'done'"
+        :replay-status="replayStatus" :replay-waiting="replayStatusWaiting"
+        @review="panel = 'review'" @replay="openReplay"
         @vote="act('game:rematch', { vote: $event })" @sit="sit" @leave="leave" @records="panel = 'records'"
         @panel="panel = $event"
       />
@@ -185,8 +235,17 @@ watch(token, value => {
       :subscribe-live="subscribeLive" @send="sendEmote" />
     <PanelDialog
       v-if="panel" :panel="panel" :token="token" :seat="seat" :tribute="seat !== null && seat < 0 ? null : game.tribute" :mode="room?.mode"
-      @panel="panel = $event"
+      :replay-refresh-key="replayRefreshKey"
+      @panel="panel = $event" @open-replay="openReplay"
       :players="game.result?.totals ?? room?.players ?? []" @close="panel = null" @leave="panel = null; leave()"
+    />
+    <ReplayViewer
+      v-if="activeReplayId"
+      :replay-id="activeReplayId"
+      :token="token"
+      @close="closeReplay"
+      @unauthorized="onReplayUnauthorized"
+      @not-found="onReplayNotFound"
     />
     <div v-if="!connected" class="notice reconnect" role="status">
       <WifiOff :size="18" />正在连接牌桌…<button @click="reconnect">重试</button>

@@ -1,10 +1,34 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { GamePlayer } from './game';
-import { HoldemHand, nextSeat, type HoldemAction } from './holdemHand';
+import {
+  HoldemHand,
+  nextSeat,
+  type HoldemAction,
+  type HoldemActionInfo,
+  type HoldemActionSource,
+  type HoldemBlindsInfo,
+  type HoldemHandObserver,
+  type HoldemStreetInfo,
+} from './holdemHand';
 import { LEVEL_MS, placeEliminations, placeScore, smallBlind, type Standing } from './holdemRules';
 
 export type TournamentResult = (GamePlayer & Standing & { isBot?: boolean; humanRank?: number })[];
 export type HoldemState = ReturnType<HoldemTournament['snapshot']>;
+
+export interface HoldemHandContext {
+  handNumber: number;
+  level: number;
+  places: readonly Standing[];
+}
+
+export interface HoldemTournamentObserver {
+  onDeal?: (hand: HoldemHand, context: HoldemHandContext) => void;
+  onBlinds?: (hand: HoldemHand, context: HoldemHandContext, info: HoldemBlindsInfo) => void;
+  onAction?: (hand: HoldemHand, context: HoldemHandContext, info: HoldemActionInfo) => void;
+  onActorSelected?: (hand: HoldemHand, context: HoldemHandContext, actor: number | null) => void;
+  onStreet?: (hand: HoldemHand, context: HoldemHandContext, info: HoldemStreetInfo) => void;
+  onHandResult?: (hand: HoldemHand, context: HoldemHandContext, newlyEliminated: Standing[]) => void;
+}
 
 // 保留牌桌实际名次。仅真人占计分位，同时淘汰的真人仍平分所占名次的积分。
 export function scoreHumans(result: TournamentResult): TournamentResult {
@@ -26,15 +50,32 @@ export class HoldemTournament {
   private handNumber = 1;
   private readonly places: Standing[] = [];
 
-  constructor(private readonly entrants: GamePlayer[], private readonly startedAt: number) {
+  constructor(
+    private readonly entrants: GamePlayer[],
+    private readonly startedAt: number,
+    private readonly observer?: HoldemTournamentObserver,
+  ) {
     const stacks = entrants.map(p => ({ seat: p.seat, chips: 1500 }));
-    this.hand = new HoldemHand(stacks, stacks[randomInt(stacks.length)].seat, smallBlind(1) * 2);
+    this.hand = new HoldemHand(
+      stacks,
+      stacks[randomInt(stacks.length)].seat,
+      smallBlind(1) * 2,
+      undefined,
+      this.createHandObserver(),
+    );
     this.schedule(startedAt);
   }
 
-  act(seat: number, turnId: string, action: HoldemAction, amount: number | undefined, now: number) {
+  act(
+    seat: number,
+    turnId: string,
+    action: HoldemAction,
+    amount: number | undefined,
+    now: number,
+    source: HoldemActionSource = 'human',
+  ) {
     if (turnId !== this.turnId || now >= this.deadline) throw new Error('行动已过期');
-    this.hand.act(seat, action, amount);
+    this.hand.act(seat, action, amount, source);
     this.schedule(now);
   }
 
@@ -52,7 +93,13 @@ export class HoldemTournament {
       const button = nextSeat(remaining, this.hand.button).seat;
       this.level = this.levelAt(now);
       this.handNumber++;
-      this.hand = new HoldemHand(remaining, button, smallBlind(this.level) * 2);
+      this.hand = new HoldemHand(
+        remaining,
+        button,
+        smallBlind(this.level) * 2,
+        undefined,
+        this.createHandObserver(),
+      );
     }
     this.schedule(now);
     return null;
@@ -60,6 +107,22 @@ export class HoldemTournament {
 
   private levelAt(now: number) {
     return 1 + Math.floor((now - this.startedAt) / LEVEL_MS);
+  }
+
+  private context(): HoldemHandContext {
+    return { handNumber: this.handNumber, level: this.level, places: this.places };
+  }
+
+  private createHandObserver(): HoldemHandObserver | undefined {
+    const observer = this.observer;
+    if (!observer) return undefined;
+    return {
+      onDeal: hand => observer.onDeal?.(hand, this.context()),
+      onBlinds: (hand, info) => observer.onBlinds?.(hand, this.context(), info),
+      onAction: (hand, info) => observer.onAction?.(hand, this.context(), info),
+      onActorSelected: (hand, actor) => observer.onActorSelected?.(hand, this.context(), actor),
+      onStreet: (hand, info) => observer.onStreet?.(hand, this.context(), info),
+    };
   }
 
   private schedule(now: number) {
@@ -72,10 +135,18 @@ export class HoldemTournament {
     const eliminated = this.hand.players.filter(p => p.chips === 0);
     const remaining = this.hand.players.length - eliminated.length;
     const n = this.entrants.length;
-    this.places.push(...placeEliminations(eliminated, remaining, n));
+    const newlyEliminated = placeEliminations(eliminated, remaining, n);
+    this.places.push(...newlyEliminated);
     if (remaining === 1) {
       const winner = this.hand.players.find(p => p.chips > 0)!;
       this.places.push({ seat: winner.seat, rank: 1, scoreChange: (n - 1) * 2 });
+    }
+    if (this.observer?.onHandResult) {
+      try {
+        this.observer.onHandResult(this.hand, this.context(), newlyEliminated);
+      } catch {
+        // 观察器异常不得影响锦标赛结算。
+      }
     }
     this.deadline = now + (result.awards.length > 1 ? 10_000 : 7_000);
   }

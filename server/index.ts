@@ -1,10 +1,11 @@
 import { createServer as createHttpServer } from 'node:http';
 import path from 'node:path';
-import express from 'express';
+import express, { type Request, type Response } from 'express';
 import { Server } from 'socket.io';
 import { GameDatabase } from './db';
 import type { RoomMode } from './game';
 import type { HoldemAction } from './holdemHand';
+import { isValidReplayId } from './replay';
 import { clientIp, EMOTE_COOLDOWN_MS, RoomManager, type RoomKind } from './room';
 import type { Card } from './rules';
 import type { TributeAction } from './tribute';
@@ -41,6 +42,25 @@ interface AppServerOptions {
   quickPassTimeoutMs?: number;
   botActionDelayMs?: number;
   rematchTimeoutMs?: number;
+  replayBudgetBytes?: number;
+  replayRateLimit?: {
+    windowMs?: number;
+    maxRequests?: number;
+    maxConcurrent?: number;
+  };
+}
+
+function requestIp(request: Request): string {
+  const raw = request.socket.remoteAddress ?? '';
+  const remote = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+  if (remote === '127.0.0.1' || remote === '::1') {
+    const forwarded = request.headers['x-forwarded-for'];
+    const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    const parts = header?.split(',').map(part => part.trim()).filter(Boolean);
+    const last = parts?.[parts.length - 1];
+    if (last) return last.startsWith('::ffff:') ? last.slice(7) : last;
+  }
+  return remote || 'unknown';
 }
 
 export function createAppServer(options: AppServerOptions = {}) {
@@ -53,7 +73,9 @@ export function createAppServer(options: AppServerOptions = {}) {
   const io = new Server(httpServer, {
     maxHttpBufferSize: 16 * 1024,
   });
-  const database = new GameDatabase(options.dbPath ?? process.env.DB_PATH);
+  const database = new GameDatabase(options.dbPath ?? process.env.DB_PATH, {
+    ...(options.replayBudgetBytes !== undefined ? { replayBudgetBytes: options.replayBudgetBytes } : {}),
+  });
   const rooms = new RoomManager(io, database, {
     callTimeoutMs: options.callTimeoutMs
       ?? Number(process.env.CALL_TIMEOUT_MS ?? 30_000),
@@ -113,6 +135,118 @@ export function createAppServer(options: AppServerOptions = {}) {
     response.json({
       ok: Boolean(player),
       matches: player ? database.listMatches(player.token) : [],
+    });
+  });
+
+  const replayWindowMs = options.replayRateLimit?.windowMs ?? 60_000;
+  const replayMaxRequests = options.replayRateLimit?.maxRequests ?? 240;
+  const replayMaxConcurrent = options.replayRateLimit?.maxConcurrent ?? 10;
+  const replayHits = new Map<string, number[]>();
+  const replayInflight = new Map<string, number>();
+
+  const checkReplayRate = (key: string, now: number): boolean => {
+    const prev = replayHits.get(key);
+    const fresh = prev ? prev.filter(ts => now - ts < replayWindowMs) : [];
+    if (fresh.length >= replayMaxRequests) {
+      replayHits.set(key, fresh);
+      return false;
+    }
+    fresh.push(now);
+    replayHits.set(key, fresh);
+    if (replayHits.size > 1000) {
+      for (const [k, list] of replayHits) {
+        const kept = list.filter(ts => now - ts < replayWindowMs);
+        if (kept.length) replayHits.set(k, kept);
+        else replayHits.delete(k);
+      }
+    }
+    return true;
+  };
+
+  const withReplayGuard = (
+    request: Request,
+    response: Response,
+    handler: (owner: string) => void,
+  ) => {
+    response.setHeader('Cache-Control', 'private, no-store');
+    const header = request.get('authorization');
+    const credential = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const player = credential ? database.authenticate(credential) : undefined;
+    if (!player) {
+      response.status(401).json({ ok: false, error: '未登录或身份已失效' });
+      return;
+    }
+    const now = Date.now();
+    const ipKey = 'ip:' + requestIp(request);
+    const ownerKey = 'id:' + player.token;
+    const active = replayInflight.get(ownerKey) ?? 0;
+    if (active >= replayMaxConcurrent || !checkReplayRate(ownerKey, now) || !checkReplayRate(ipKey, now)) {
+      response.status(429).json({ ok: false, error: '请求过于频繁，请稍后重试' });
+      return;
+    }
+    if (!database.isReplayEnabled()) {
+      response.status(503).json({ ok: false, error: '回放服务暂不可用' });
+      return;
+    }
+    replayInflight.set(ownerKey, active + 1);
+    try {
+      handler(player.token);
+    } catch {
+      if (!response.headersSent) {
+        response.status(503).json({ ok: false, error: '回放服务暂不可用' });
+      }
+    } finally {
+      const next = (replayInflight.get(ownerKey) ?? 1) - 1;
+      if (next > 0) replayInflight.set(ownerKey, next);
+      else replayInflight.delete(ownerKey);
+    }
+  };
+
+  app.get('/api/replays', (request, response) => {
+    withReplayGuard(request, response, (owner) => {
+      const items = database.listReplays(owner);
+      response.status(200).json({ ok: true, items });
+    });
+  });
+
+  app.get('/api/replays/:replayId', (request, response) => {
+    withReplayGuard(request, response, (owner) => {
+      const replayId = request.params.replayId;
+      if (!isValidReplayId(replayId)) {
+        response.status(404).json({ ok: false, error: '无回放' });
+        return;
+      }
+      const lookup = database.getReplayDetail(owner, replayId);
+      if (lookup.status === 'ok') {
+        response.status(200).json({ ok: true, ...lookup.detail });
+      } else if (lookup.status === 'not_found') {
+        response.status(404).json({ ok: false, error: '无回放' });
+      } else if (lookup.status === 'corrupt') {
+        response.status(422).json({ ok: false, error: '回放暂不可用' });
+      } else {
+        response.status(503).json({ ok: false, error: '回放服务暂不可用' });
+      }
+    });
+  });
+
+  app.get('/api/replays/:replayId/chunks/:part', (request, response) => {
+    withReplayGuard(request, response, (owner) => {
+      const replayId = request.params.replayId;
+      const partParam = request.params.part;
+      if (!isValidReplayId(replayId) || !/^(0|[1-9]\d{0,5})$/.test(partParam)) {
+        response.status(404).json({ ok: false, error: '无回放' });
+        return;
+      }
+      const lookup = database.getReplayChunk(owner, replayId, Number(partParam));
+      if (lookup.status === 'ok') {
+        response.status(200).json({ ok: true, ...lookup.chunk });
+      } else if (lookup.status === 'not_found') {
+        response.status(404).json({ ok: false, error: '无回放' });
+      } else if (lookup.status === 'corrupt') {
+        response.status(422).json({ ok: false, error: '回放暂不可用' });
+      } else {
+        response.status(503).json({ ok: false, error: '回放服务暂不可用' });
+      }
     });
   });
 

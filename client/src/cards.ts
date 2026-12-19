@@ -23,6 +23,14 @@ export function cardKey(card: Card): number {
   return card.r * 4 + card.s;
 }
 
+export function cardFromKey(key: number): Card {
+  return { r: Math.floor(key / 4), s: key % 4 };
+}
+
+export function cardsFromKeys(keys: readonly number[]): Card[] {
+  return keys.map(cardFromKey);
+}
+
 // 每次从按下前的选择重算，回滑时才能恢复原来选中的牌。
 export function selectRange(hand: Card[], initial: Card[], from: number, to: number): Card[] {
   const range = hand.slice(Math.min(from, to), Math.max(from, to) + 1);
